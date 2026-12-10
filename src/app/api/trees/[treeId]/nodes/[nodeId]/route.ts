@@ -40,7 +40,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const { treeId } = treeIdSchema.parse(resolved);
     const { nodeId } = nodeIdSchema.parse(resolved);
 
-    const node = await treeService.getTreeNodeById(treeId, nodeId);
+    const node = await treeService.getTreeNode(treeId, nodeId, session.user.id);
 
     return successResponse(node, "Tree node fetched successfully.");
   } catch (error) {
@@ -71,7 +71,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const body = await request.json();
     const data = updateTreeNodeSchema.parse(body);
 
-    const node = await treeService.updateTreeNode(treeId, nodeId, data);
+    const node = await treeService.updateTreeNode(treeId, nodeId, session.user.id, data);
 
     return successResponse(node, "Tree node updated successfully.");
   } catch (error) {
@@ -99,7 +99,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     const { treeId } = treeIdSchema.parse(resolved);
     const { nodeId } = nodeIdSchema.parse(resolved);
 
-    await treeService.deleteTreeNode(treeId, nodeId);
+    await treeService.deleteTreeNode(treeId, nodeId, session.user.id);
 
     return successResponse(null, "Tree node deleted successfully.");
   } catch (error) {

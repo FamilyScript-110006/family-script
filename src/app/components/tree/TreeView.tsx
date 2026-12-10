@@ -1,0 +1,348 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+
+import AutoHideTopBar from "./AutoHideTopBar";
+import AddPersonModal from "./AddPersonModal";
+import TreeMinimap, { type MinimapHandle } from "./TreeMinimap";
+import TreeTopBar from "./TreeTopBar";
+import ProfilePanel from "./profile/ProfilePanel";
+import { usePersonProfile, useViewerLabels } from "./profile/usePersonProfile";
+import { buildTreeModel, visibleIds } from "@/lib/tree/layout";
+import { relationLabel } from "@/lib/tree/profile-utils";
+import type { TreeEngine } from "@/lib/tree/engine";
+import type { ApiNode, ApiRelationship, TreeFilter } from "@/lib/tree/types";
+
+const FILTERS: Array<{ id: TreeFilter; label: string }> = [
+  { id: "everyone", label: "Everyone" },
+  { id: "mine", label: "My side" },
+  { id: "mother", label: "Mother\u2019s side" },
+  { id: "father", label: "Father\u2019s side" },
+  { id: "partner", label: "Partner\u2019s side" },
+  { id: "descendants", label: "Descendants" },
+];
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, { credentials: "same-origin" });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json?.message ?? "Could not load your tree.");
+  return (json?.data ?? json) as T;
+}
+
+const offsetsKey = (treeId: string, userId: string) => `fs-tree-offsets:${treeId}:${userId}`;
+
+function readOffsets(treeId: string, userId: string): Record<string, number> | undefined {
+  try {
+    const raw = localStorage.getItem(offsetsKey(treeId, userId));
+    if (!raw) return undefined;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+    }
+    return out;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeOffsets(treeId: string, userId: string, offsets: Record<string, number>) {
+  try {
+    if (Object.keys(offsets).length === 0) localStorage.removeItem(offsetsKey(treeId, userId));
+    else localStorage.setItem(offsetsKey(treeId, userId), JSON.stringify(offsets));
+  } catch {
+    /* storage unavailable: skip saving */
+  }
+}
+
+const glass =
+  "rounded-full border border-white/10 bg-[#1b0b14]/80 backdrop-blur-md text-soft-ivory futura-medium";
+
+export default function TreeView({ treeId, userId }: { treeId: string; userId: string }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<TreeEngine | null>(null);
+  const minimapRef = useRef<MinimapHandle>(null);
+
+  const [data, setData] = useState<{ nodes: ApiNode[]; rels: ApiRelationship[] } | null>(null);
+  const [error, setError] = useState("");
+  const [filter, setFilter] = useState<TreeFilter>("everyone");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** Profile layout only: full-screen detail view vs. side panel. Not related to tree generations. */
+  const [profileExpanded, setProfileExpanded] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [addPersonOpen, setAddPersonOpen] = useState(false);
+
+  const pendingFocusRef = useRef<string | null>(null);
+
+  // Selection comes from the canvas (and from closing the panel). Once nobody is selected the
+  // profile is gone, so the next one opens in the compact layout again.
+  const handleSelect = useCallback((id: string | null) => {
+    setSelectedId(id);
+    if (!id) setProfileExpanded(false);
+  }, []);
+
+  const load = useCallback(async () => {
+    const [nodes, rels] = await Promise.all([
+      getJson<ApiNode[]>(`/api/trees/${treeId}/nodes`),
+      getJson<ApiRelationship[]>(`/api/trees/${treeId}/relationships`),
+    ]);
+    setData({ nodes, rels });
+  }, [treeId]);
+
+  useEffect(() => {
+    let alive = true;
+    load().catch((e: Error) => alive && setError(e.message));
+    return () => {
+      alive = false;
+    };
+  }, [load]);
+
+  const model = useMemo(
+    () => (data ? buildTreeModel(data.nodes, data.rels, userId) : null),
+    [data, userId],
+  );
+
+  // mount / unmount the Pixi canvas
+  useEffect(() => {
+    if (!model || !hostRef.current) return;
+    let cancelled = false;
+    let engine: TreeEngine | null = null;
+
+    (async () => {
+      const { TreeEngine } = await import("@/lib/tree/engine"); // client-only
+      if (cancelled || !hostRef.current) return;
+      engine = new TreeEngine(
+        hostRef.current,
+        model,
+        {
+          onSelect: handleSelect,
+          onHover: (id, x, y) => setHovered(id ? { id, x, y } : null),
+          onOffsetsChange: (offsets) => writeOffsets(treeId, userId, offsets),
+          onViewChange: (snapshot) => minimapRef.current?.update(snapshot),
+        },
+        readOffsets(treeId, userId),
+      );
+      engineRef.current = engine;
+      await engine.init();
+      if (pendingFocusRef.current) {
+        engine.focusNode(pendingFocusRef.current); // newly added person
+        pendingFocusRef.current = null;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      engineRef.current = null;
+      engine?.destroy();
+    };
+  }, [model, treeId, userId, handleSelect]);
+
+  useEffect(() => {
+    if (model) engineRef.current?.setVisible(visibleIds(model, filter));
+  }, [filter, model]);
+
+  const shown = model ? (visibleIds(model, filter)?.size ?? model.people.length) : 0;
+  const selected = model?.people.find((p) => p.id === selectedId) ?? null;
+  const selectedNode = data?.nodes.find((n) => n.id === selectedId) ?? null;
+
+  // profile data for the open person (cached) and "how are they related to me"
+  const { state: profileState, retry: retryProfile } = usePersonProfile(treeId, selected ? selected.id : null);
+  const viewerLabels = useViewerLabels(
+    treeId,
+    model?.meId ?? null,
+    data ? `${data.nodes.length}:${data.rels.length}` : "",
+  );
+
+  const closeProfile = useCallback(() => {
+    if (engineRef.current) engineRef.current.clearSelection();
+    else handleSelect(null);
+  }, [handleSelect]);
+
+  const navigateMinimap = useCallback((wx: number, wy: number) => engineRef.current?.panToWorld(wx, wy), []);
+
+  const expanded = profileExpanded && !!selected;
+  const compactPanel = !!selected && !expanded;
+
+  return (
+    <div
+      className="fixed inset-0 z-[2000] overflow-hidden text-soft-ivory"
+      style={
+        {
+          background:
+            "radial-gradient(ellipse at 50% 45%, #3a0f26 0%, #1e0a17 45%, #10070d 100%)",
+          "--panel-w": compactPanel ? "min(560px, 100vw)" : "0px",
+        } as CSSProperties
+      }
+    >
+      <div ref={hostRef} className="absolute inset-0" />
+      {hovered && !selectedId && (() => {
+        const p = model?.people.find((person) => person.id === hovered.id);
+        const n = data?.nodes.find((node) => node.id === hovered.id);
+        if (!p) return null;
+        return (
+          <div
+            className="pointer-events-none absolute z-[100] w-[230px] rounded-xl border border-white/15 bg-[#1b0a13]/95 p-4 text-soft-ivory shadow-[0_14px_45px_rgba(0,0,0,.5)] backdrop-blur-xl"
+            style={{ left: Math.max(12, hovered.x + 18), top: Math.max(12, hovered.y + 18) }}
+          >
+            <p className="futura-medium text-[10px] uppercase tracking-[.2em] text-soft-ivory/55">Family member</p>
+            <p className="futura-medium mt-1 text-[17px]">{p.name}</p>
+            <p className="mt-1 text-[12px] text-soft-ivory/65">{[p.years, n?.birthPlace].filter(Boolean).join(" · ") || "Details not added"}</p>
+            {n?.occupation && <p className="mt-2 text-[12px] text-soft-ivory/75">{n.occupation}</p>}
+            <p className="mt-3 border-t border-white/10 pt-2 text-[10px] text-soft-ivory/45">Click to open profile</p>
+          </div>
+        );
+      })()}
+
+      <AutoHideTopBar keepOpen={createOpen}>
+        <TreeTopBar
+          onCreateOpenChange={setCreateOpen}
+          onAddPerson={() => setAddPersonOpen(true)}
+        />
+      </AutoHideTopBar>
+
+      <AddPersonModal
+        open={addPersonOpen}
+        onClose={() => setAddPersonOpen(false)}
+        treeId={treeId}
+        nodes={data?.nodes ?? []}
+        defaultConnectedId={selectedId ?? model?.people.find((p) => p.isMe)?.id ?? null}
+        onCreated={async (nodeId) => {
+          pendingFocusRef.current = nodeId;
+          setAddPersonOpen(false);
+          try {
+            await load();
+          } catch (e) {
+            pendingFocusRef.current = null;
+            setError(e instanceof Error ? e.message : "Could not refresh your tree.");
+          }
+        }}
+      />
+
+      {/* filters */}
+      <div className={`absolute left-6 top-6 flex items-center gap-1 p-1.5 ${glass}`}>
+        {FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => setFilter(f.id)}
+            className={`rounded-full px-4 py-2 text-[14px] transition-colors ${
+              filter === f.id ? "bg-[#5a1b3a] text-white" : "text-soft-ivory/70 hover:text-white"
+            }`}
+          >
+            {f.label}
+          </button>
+        ))}
+        <span className="mx-2 h-5 w-px bg-white/15" />
+        <span className="pr-3 text-[13px] text-soft-ivory/80">
+          {filter === "everyone" ? "Everyone" : "Showing"} · {shown} people
+        </span>
+      </div>
+
+      {/* legend */}
+      <div
+        // with the panel open there is only room for the legend on wide screens
+        className={`absolute top-6 items-center gap-5 px-5 py-3 text-[13px] ${
+          expanded ? "hidden" : compactPanel ? "hidden 2xl:flex" : "flex"
+        } ${glass}`}
+        style={{ right: "calc(var(--panel-w) + 1.5rem)" }}
+      >
+        <span className="flex items-center gap-2">
+          <span className="block h-px w-9 bg-soft-ivory/80" /> Direct blood connection
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="block w-9 border-t border-dotted border-soft-ivory/80" /> Married or partner
+        </span>
+      </div>
+
+      {/* person profile */}
+      {selected && model && (
+        <ProfilePanel
+          treeId={treeId}
+          onPhotoChanged={() => {
+            load().catch(() => {});
+          }}
+          onRelationshipsChanged={() => {
+            load().catch(() => {});
+          }}
+          onPersonChanged={() => { load().catch(() => {}); }}
+          onDeleted={() => { setSelectedId(null); engineRef.current?.clearSelection(); load().catch(() => {}); }}
+          person={selected}
+          node={selectedNode}
+          model={model}
+          rels={data?.rels ?? []}
+          relationLabel={relationLabel(model, viewerLabels, selected)}
+          profile={profileState}
+          onRetryProfile={retryProfile}
+          onClose={closeProfile}
+          onAddRelative={() => setAddPersonOpen(true)}
+          onFocusInTree={() => engineRef.current?.focusNode(selected.id)}
+          escapeEnabled={!addPersonOpen}
+          expanded={expanded}
+          onToggleExpanded={() => setProfileExpanded((v) => !v)}
+        />
+      )}
+
+      {/*
+        Minimap: bottom-right, beside the profile panel when it is open. Hidden while the profile
+        is full screen, and while a side panel leaves no room for it (< lg). It sits above the
+        toolbar row on narrower screens so the two never overlap. It is hidden with CSS rather
+        than unmounted so it keeps its last snapshot.
+      */}
+      {model && (
+        <div
+          className={`absolute z-[5] ${
+            expanded
+              ? "hidden"
+              : compactPanel
+                ? "bottom-[5.75rem] max-lg:hidden"
+                : "bottom-28 sm:bottom-[5.75rem] lg:bottom-6"
+          }`}
+          style={{ right: "calc(var(--panel-w) + 1.5rem)" }}
+        >
+          <TreeMinimap ref={minimapRef} onNavigate={navigateMinimap} />
+        </div>
+      )}
+
+      {/* toolbar */}
+      <div
+        className={`absolute bottom-6 flex -translate-x-1/2 items-center overflow-hidden ${glass}`}
+        style={{ left: "calc((100% - var(--panel-w)) / 2)" }}
+      >
+        {[
+          { label: "\u2212", run: () => engineRef.current?.zoomBy(1 / 1.2), narrow: true },
+          { label: "+", run: () => engineRef.current?.zoomBy(1.2), narrow: true },
+          { label: "Fit all", run: () => engineRef.current?.fit() },
+          { label: "Focus on me", run: () => engineRef.current?.focusMe() },
+          { label: "Reset layout", run: () => engineRef.current?.resetLayout() },
+        ].map((b, i) => (
+          <button
+            key={b.label}
+            type="button"
+            onClick={b.run}
+            className={`py-3.5 text-[14px] transition-colors hover:bg-white/10 ${
+              b.narrow ? "w-12 text-[18px]" : "px-5"
+            } ${i > 0 ? "border-l border-white/10" : ""}`}
+          >
+            {b.label}
+          </button>
+        ))}
+      </div>
+
+      {/* states */}
+      {!data && !error && (
+        <p className="futura-light absolute inset-0 grid place-items-center text-[15px] text-soft-ivory/70">
+          Gathering your family…
+        </p>
+      )}
+      {error && (
+        <div className="absolute inset-0 grid place-items-center">
+          <p role="alert" className="futura-light rounded-2xl border border-white/15 px-6 py-4 text-[15px]">
+            {error}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

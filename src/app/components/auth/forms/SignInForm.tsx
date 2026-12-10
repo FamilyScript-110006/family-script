@@ -107,7 +107,7 @@ export default function SignInForm({ reason }: { reason?: string }) {
         return;
       }
 
-      window.location.assign("/candidate-dashboard");
+      window.location.assign("/tree"); // /tree sends first-time users to /onboarding
     } catch {
       setFormError("Unable to log in. Please try again.");
     } finally {

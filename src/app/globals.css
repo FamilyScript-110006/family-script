@@ -614,3 +614,65 @@ GLOBAL CTA
   -webkit-text-fill-color: #e9e7da;
   text-decoration: none;
 }
+
+
+/* ============================================================
+   FS SCROLL (tree modals): thin maroon pill, inset from the edge
+============================================================ */
+
+.fs-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #6b2347 transparent;
+}
+
+.fs-scroll::-webkit-scrollbar {
+  width: 14px;
+}
+
+.fs-scroll::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 22px 0;
+}
+
+.fs-scroll::-webkit-scrollbar-thumb {
+  background: #6b2347;
+  border: 4px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+}
+
+.fs-scroll::-webkit-scrollbar-thumb:hover {
+  background: #8a2f5c;
+  border: 4px solid transparent;
+  background-clip: padding-box;
+}
+
+.fs-scroll::-webkit-scrollbar-button {
+  display: none;
+  height: 0;
+}
+
+/* ============================================================
+   FS PANEL: profile panel slides in from the right
+============================================================ */
+
+@keyframes fs-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.fs-panel-in {
+  animation: fs-panel-in 220ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fs-panel-in {
+    animation: none;
+  }
+}

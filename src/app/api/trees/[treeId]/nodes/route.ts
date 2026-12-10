@@ -70,7 +70,11 @@ export async function POST(
     const body = await request.json();
     const data = createTreeNodeSchema.parse(body);
 
-    const node = await treeService.addTreeNode(treeId, session.user.id, data);
+    const { isSelf, ...fields } = data;
+
+    const node = await treeService.addTreeNode(treeId, session.user.id, fields, {
+      linkToCurrentUser: isSelf,
+    });
 
     return successResponse(node, "Tree node created successfully.", 201);
   } catch (error) {

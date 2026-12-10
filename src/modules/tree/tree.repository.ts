@@ -61,6 +61,33 @@ export class TreeRepository {
   }
 
   /**
+   * Trees the user belongs to as a member (owner rows included).
+   */
+  async findByMember(userId: string): Promise<Tree[]> {
+    const memberships = await this.db.treeMember.findMany({
+      where: { userId, tree: { deletedAt: null, isArchived: false } },
+      include: { tree: true },
+      orderBy: { joinedAt: "desc" },
+    });
+
+    return memberships.map((m) => m.tree);
+  }
+
+  /**
+   * A live tree the user owns or is a member of, or null.
+   */
+  async findAccessibleById(treeId: string, userId: string): Promise<Tree | null> {
+    return this.db.tree.findFirst({
+      where: {
+        id: treeId,
+        deletedAt: null,
+        isArchived: false,
+        OR: [{ ownerId: userId }, { members: { some: { userId } } }],
+      },
+    });
+  }
+
+  /**
    * Update tree
    */
   async update(
@@ -151,6 +178,15 @@ export class TreeRepository {
     });
   }
  
+  /**
+   * The node in this tree that is linked to a given user, if any.
+   */
+  async findNodeByLinkedUser(treeId: string, userId: string): Promise<TreeNode | null> {
+    return this.db.treeNode.findFirst({
+      where: { treeId, linkedUserId: userId, deletedAt: null },
+    });
+  }
+
   /**
    * Find all nodes belonging to a tree
    */

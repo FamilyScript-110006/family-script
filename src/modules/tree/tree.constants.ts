@@ -50,6 +50,7 @@ export const RELATIONSHIP_TYPES_BY_TREE_TYPE: Record<TreeType, RelationshipType[
     RelationshipType.PARTNER,
     RelationshipType.SIBLING,
     RelationshipType.GUARDIAN,
+    RelationshipType.OTHER, // free-text link, see `label`
   ],
   [TreeType.ORGANIZATION]: [
     RelationshipType.MANAGER,

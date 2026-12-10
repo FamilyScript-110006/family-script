@@ -40,7 +40,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const { treeId } = treeIdSchema.parse(resolved);
     const { relationshipId } = relationshipIdSchema.parse(resolved);
 
-    const relationship = await treeService.getRelationshipById(treeId, relationshipId);
+    const relationship = await treeService.getRelationshipById(treeId, relationshipId, session.user.id);
 
     return successResponse(relationship, "Relationship fetched successfully.");
   } catch (error) {
@@ -74,6 +74,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const relationship = await treeService.updateRelationship(
       treeId,
       relationshipId,
+      session.user.id,
       data
     );
 
@@ -103,7 +104,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     const { treeId } = treeIdSchema.parse(resolved);
     const { relationshipId } = relationshipIdSchema.parse(resolved);
 
-    await treeService.deleteRelationship(treeId, relationshipId);
+    await treeService.deleteRelationship(treeId, relationshipId, session.user.id);
 
     return successResponse(null, "Relationship deleted successfully.");
   } catch (error) {

@@ -1,0 +1,446 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type FormEvent } from "react";
+
+import type { Person, TreeModel } from "@/lib/tree/layout";
+import { AVATAR_ACCEPT } from "@/lib/storage/image-validation";
+import { savePersonAvatar, uploadAvatar, validatePhotoFile } from "@/lib/tree/avatar-upload";
+import { initials, nextTabIndex } from "@/lib/tree/profile-utils";
+import type { ApiNode, ApiRelationship } from "@/lib/tree/types";
+
+import ComingSoonTab from "./tabs/ComingSoonTab";
+import HealthTab from "./tabs/HealthTab";
+import OverviewTab from "./tabs/OverviewTab";
+import TimelineTab from "./tabs/TimelineTab";
+import ConnectionsTab from "./tabs/ConnectionsTab";
+import type { TabContext } from "./tabs/shared";
+import type { ProfileState } from "./usePersonProfile";
+
+const TABS = [
+  { id: "overview", label: "Overview" },
+  { id: "timeline", label: "Timeline" },
+  { id: "migration", label: "Migration" },
+  { id: "health", label: "Health" },
+  { id: "birthplace", label: "Birthplace" },
+  { id: "scripts", label: "Scripts" },
+  { id: "connections", label: "Connections" },
+] as const;
+
+type TabId = (typeof TABS)[number]["id"];
+
+const COMING_SOON: Partial<Record<TabId, { title: string; blurb: string }>> = {
+  migration: { title: "Migration", blurb: "The places this person has lived, and when they moved." },
+  birthplace: { title: "Birthplace", blurb: "Where this person was born, and what is known about it." },
+  scripts: { title: "Scripts", blurb: "Stories and letters that belong to this person." },
+  connections: { title: "Connections", blurb: "Everyone this person is linked to, and how." },
+};
+
+const focusRing =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d98aa8]";
+
+type Props = {
+  treeId: string;
+  /** Reload the tree after a new photo was saved, so the panel and the canvas show it. */
+  onPhotoChanged: () => void;
+  onRelationshipsChanged: () => void;
+  onPersonChanged: () => void;
+  onDeleted: () => void;
+  person: Person;
+  node: ApiNode | null;
+  model: TreeModel;
+  rels: ApiRelationship[];
+  /** "You", "Maternal Grandmother", … or null when not known. */
+  relationLabel: string | null;
+  profile: ProfileState | null;
+  onRetryProfile: () => void;
+  onClose: () => void;
+  onAddRelative: () => void;
+  onFocusInTree: () => void;
+  /** Turn off the Esc shortcut while another dialog is on top. */
+  escapeEnabled: boolean;
+  /** Full-screen detail layout instead of the side panel. Same person and tab either way. */
+  expanded: boolean;
+  onToggleExpanded: () => void;
+};
+
+export default function ProfilePanel({
+  treeId,
+  onPhotoChanged,
+  onRelationshipsChanged,
+  onPersonChanged,
+  onDeleted,
+  person,
+  node,
+  model,
+  rels,
+  relationLabel,
+  profile,
+  onRetryProfile,
+  onClose,
+  onAddRelative,
+  onFocusInTree,
+  escapeEnabled,
+  expanded,
+  onToggleExpanded,
+}: Props) {
+  const uid = useId();
+  const panelRef = useRef<HTMLElement>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [tab, setTab] = useState<TabId>("overview"); // kept when switching person
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [draft, setDraft] = useState({ firstName: "", middleName: "", lastName: "", nickname: "", birthDate: "", birthPlace: "", deathDate: "", deathPlace: "", occupation: "", bio: "", currentLocation: "", marriageDate: "" });
+  // photos that failed to load, so a broken account picture falls back to the uploaded one
+  const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
+
+  // changing the person's own (family) photo
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const [photo, setPhoto] = useState<{ status: "idle" | "uploading" | "saved" | "error"; percent: number; message: string | null }>({
+    status: "idle",
+    percent: 0,
+    message: null,
+  });
+  // a new person was selected: forget the last photo result
+  useEffect(() => {
+    setPhoto({ status: "idle", percent: 0, message: null });
+  }, [person.id]);
+
+  useEffect(() => {
+    if (!node) return;
+    const dateInput = (value: string | null | undefined) => value ? new Date(value).toISOString().slice(0, 10) : "";
+    setDraft({
+      firstName: node.firstName ?? "", middleName: node.middleName ?? "", lastName: node.lastName ?? "",
+      nickname: node.nickname ?? "", birthDate: dateInput(node.birthDate), birthPlace: node.birthPlace ?? "",
+      deathDate: dateInput(node.deathDate), deathPlace: node.deathPlace ?? "", occupation: node.occupation ?? "", bio: node.bio ?? "",
+    });
+    setEditing(false); setActionError(null); setMenuOpen(false);
+  }, [node?.id]);
+
+  useEffect(() => {
+    if (profile?.status !== "ready") return;
+    const dateInput = (value: string | null | undefined) => value ? new Date(value).toISOString().slice(0, 10) : "";
+    setDraft((current) => ({
+      ...current,
+      currentLocation: profile.profile?.currentLocation ?? "",
+      marriageDate: dateInput(profile.profile?.marriageDate),
+    }));
+  }, [profile]);
+
+  const saveDetails = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!node) return;
+    setSaving(true); setActionError(null);
+    try {
+      const payload = {
+        firstName: draft.firstName.trim(), middleName: draft.middleName.trim(), lastName: draft.lastName.trim(),
+        nickname: draft.nickname.trim(), birthDate: draft.birthDate ? new Date(`${draft.birthDate}T00:00:00.000Z`).toISOString() : null,
+        birthPlace: draft.birthPlace.trim(), deathDate: draft.deathDate ? new Date(`${draft.deathDate}T00:00:00.000Z`).toISOString() : null,
+        deathPlace: draft.deathPlace.trim(), occupation: draft.occupation.trim(), bio: draft.bio.trim(),
+      };
+      const response = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}`, {
+        method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.message ?? "Could not save these details.");
+      const profileResponse = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}/family-profile`, {
+        method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentLocation: draft.currentLocation.trim(), marriageDate: draft.marriageDate ? new Date(`${draft.marriageDate}T00:00:00.000Z`).toISOString() : null }),
+      });
+      const profileResult = await profileResponse.json().catch(() => null);
+      if (!profileResponse.ok && profileResponse.status !== 404) throw new Error(profileResult?.message ?? "Person details saved, but family profile details could not be saved.");
+      setEditing(false); onPersonChanged();
+    } catch (error) { setActionError(error instanceof Error ? error.message : "Could not save these details."); }
+    finally { setSaving(false); }
+  };
+
+  const deletePerson = async () => {
+    if (!node || !window.confirm(`Delete ${person.name} from this family tree? This will remove this person from the visible tree.`)) return;
+    setDeleting(true); setActionError(null);
+    try {
+      const response = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}`, { method: "DELETE", credentials: "same-origin" });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.message ?? "Could not delete this person.");
+      onDeleted();
+    } catch (error) { setActionError(error instanceof Error ? error.message : "Could not delete this person."); setDeleting(false); }
+  };
+
+  const onPhotoPicked = async (file: File | undefined) => {
+    if (!file || !node) return;
+    const nodeId = node.id;
+    const problem = await validatePhotoFile(file);
+    if (problem) return setPhoto({ status: "error", percent: 0, message: problem });
+
+    setPhoto({ status: "uploading", percent: 0, message: null });
+    try {
+      const url = await uploadAvatar(treeId, file, {
+        onProgress: (percent) => setPhoto((p) => (p.status === "uploading" ? { ...p, percent } : p)),
+      });
+      await savePersonAvatar(treeId, nodeId, url);
+      setPhoto({
+        status: "saved",
+        percent: 100,
+        message: "Photo updated.",
+      });
+      onPhotoChanged();
+    } catch (e) {
+      setPhoto({ status: "error", percent: 0, message: e instanceof Error ? e.message : "Couldn\u2019t update the photo." });
+    }
+  };
+
+  // bring keyboard and screen-reader users to the panel when it opens
+  useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    if (!escapeEnabled) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      // first Esc leaves the full-screen view, a second one closes the profile
+      if (expanded) onToggleExpanded();
+      else onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [escapeEnabled, expanded, onClose, onToggleExpanded]);
+
+  const onTabKeyDown = (e: KeyboardEvent, index: number) => {
+    const next = nextTabIndex(e.key, index, TABS.length);
+    if (next === null) return;
+    e.preventDefault();
+    setTab(TABS[next].id);
+    tabRefs.current[next]?.focus();
+  };
+
+  const ctx: TabContext = { person, node, model, rels, profile, onRetryProfile };
+  const location = profile?.status === "ready" ? profile.profile?.currentLocation : null;
+  const photoSrc =
+    [person.avatarUrl, person.fallbackAvatarUrl].find((u): u is string => !!u && !failedSrcs.includes(u)) ?? null;
+  const showPhoto = photoSrc !== null;
+  const titleId = `${uid}-name`;
+
+  return (
+    <>
+      {/* expanded, wide screens: dims the strip of tree that stays visible; a click there collapses */}
+      {expanded && (
+        <div
+          aria-hidden
+          onClick={onToggleExpanded}
+          className="absolute inset-0 z-[2101] bg-black/45 backdrop-blur-[2px] max-md:hidden"
+        />
+      )}
+    <aside
+      ref={panelRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby={titleId}
+      className={`fs-panel-in absolute right-0 top-0 z-[2102] flex h-full flex-col overflow-hidden border-l border-white/10 text-soft-ivory shadow-[-24px_0_60px_rgba(0,0,0,0.45)] backdrop-blur-xl outline-none transition-[width] duration-300 motion-reduce:transition-none ${
+        expanded
+          ? "w-screen bg-[#1a0912] md:grid md:w-[calc(100vw-72px)] md:grid-cols-[38%_minmax(0,1fr)] md:grid-rows-[auto_auto_minmax(0,1fr)]"
+          : "w-[min(560px,100vw)] bg-[#1a0912]/95"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close profile"
+        className={`absolute right-4 top-4 z-10 grid h-10 w-10 place-items-center rounded-full bg-black/35 text-[20px] leading-none backdrop-blur-sm transition-colors hover:bg-black/55 ${focusRing}`}
+      >
+        <span aria-hidden>×</span>
+      </button>
+
+      {node && (
+        <div className="absolute right-16 top-4 z-20">
+          <button type="button" aria-label="Person actions" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)} className={`grid h-10 w-10 place-items-center rounded-full bg-black/35 text-xl hover:bg-black/55 ${focusRing}`}>⋯</button>
+          {menuOpen && <div className="absolute right-0 mt-2 w-44 overflow-hidden rounded-xl border border-white/15 bg-[#24101b] py-1 shadow-xl">
+            <button type="button" onClick={() => { setEditing(true); setMenuOpen(false); setTab("overview"); }} className="block w-full px-4 py-2.5 text-left text-sm hover:bg-white/10">Edit details</button>
+            <button type="button" disabled={deleting} onClick={() => { setMenuOpen(false); void deletePerson(); }} className="block w-full px-4 py-2.5 text-left text-sm text-[#f0a3b8] hover:bg-white/10 disabled:opacity-50">{deleting ? "Deleting…" : "Delete person"}</button>
+          </div>}
+        </div>
+      )}
+
+      {/* header */}
+      <header
+        className={`relative h-[200px] shrink-0 overflow-hidden bg-gradient-to-br from-[#5a1b3a] to-[#2a0c1d] sm:h-[250px] ${
+          expanded ? "md:col-start-1 md:row-span-3 md:row-start-1 md:h-auto" : ""
+        }`}
+      >
+        {showPhoto ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={photoSrc!}
+            alt={person.name}
+            referrerPolicy="no-referrer"
+            onError={() => setFailedSrcs((prev) => [...prev, photoSrc!])}
+            className="absolute inset-0 h-full w-full object-cover opacity-60 mix-blend-luminosity sepia-[.35]"
+          />
+        ) : (
+          <span
+            aria-hidden
+            className="futura-light absolute right-8 top-6 grid h-24 w-24 place-items-center rounded-full border border-white/15 bg-white/5 text-[34px] text-soft-ivory/70"
+          >
+            {initials(person.name)}
+          </span>
+        )}
+        <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-[#1a0912] via-[#1a0912]/40 to-transparent" />
+
+        <button
+          type="button"
+          onClick={onToggleExpanded}
+          className={`futura-medium absolute left-4 top-4 z-10 rounded-full border border-white/25 bg-[#12050c]/55 px-3 py-1.5 text-[12px] text-soft-ivory/85 backdrop-blur-sm transition-colors hover:bg-[#12050c]/75 hover:text-white ${focusRing}`}
+        >
+          {expanded ? "Collapse" : "Expand profile \u2197"}
+        </button>
+
+        {node && (
+          <div className="absolute left-4 top-14 z-10 flex max-w-[60%] flex-col items-start gap-1.5">
+            <button
+              type="button"
+              disabled={photo.status === "uploading"}
+              onClick={() => photoInputRef.current?.click()}
+              className={`futura-medium rounded-full border border-white/25 bg-[#12050c]/55 px-3 py-1.5 text-[12px] text-soft-ivory/85 backdrop-blur-sm transition-colors hover:bg-[#12050c]/75 hover:text-white disabled:opacity-60 ${focusRing}`}
+            >
+              {photo.status === "uploading" ? `Uploading… ${photo.percent}%` : "Change photo"}
+            </button>
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept={AVATAR_ACCEPT}
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                void onPhotoPicked(f);
+              }}
+            />
+            <p
+              role={photo.status === "error" ? "alert" : "status"}
+              className={`futura-medium rounded-lg bg-[#12050c]/70 px-2.5 py-1 text-[12px] backdrop-blur-sm ${photo.message ? "" : "hidden"} ${
+                photo.status === "error" ? "text-[#f0a3b8]" : "text-soft-ivory/85"
+              }`}
+            >
+              {photo.message}
+            </p>
+          </div>
+        )}
+
+        <div className={`absolute inset-x-0 bottom-0 px-6 pb-5 ${expanded ? "md:px-8 md:pb-8" : ""}`}>
+          {relationLabel && (
+            <p className="futura-medium text-[12px] uppercase tracking-[0.22em] text-soft-ivory/70">{relationLabel}</p>
+          )}
+          <h2 id={titleId} className={`futura-light mt-1 text-[36px] leading-tight ${expanded ? "md:text-[48px]" : ""}`}>
+            {person.name}
+          </h2>
+          {(person.years || location) && (
+            <p className="futura-medium mt-1 text-[15px] text-soft-ivory/85">
+              {[person.years, location].filter(Boolean).join(" · ")}
+            </p>
+          )}
+          {node?.bio && (
+            <p className={`futura-light mt-2 text-[14px] italic text-soft-ivory/60 ${expanded ? "line-clamp-2 md:line-clamp-4" : "line-clamp-2"}`}>
+              “{node.bio}”
+            </p>
+          )}
+        </div>
+      </header>
+
+      {/* actions: only what is wired up */}
+      <div
+        className={`grid shrink-0 grid-cols-2 border-y border-white/10 ${
+          expanded ? "md:col-start-2 md:row-start-1 md:border-t-0 md:pr-16" : ""
+        }`}
+      >
+        <button
+          type="button"
+          onClick={onAddRelative}
+          className={`futura-medium py-3.5 text-[14px] transition-colors hover:bg-white/5 ${focusRing} focus-visible:-outline-offset-2`}
+        >
+          Add relative
+        </button>
+        <button
+          type="button"
+          onClick={onFocusInTree}
+          className={`futura-medium border-l border-white/10 py-3.5 text-[14px] transition-colors hover:bg-white/5 ${focusRing} focus-visible:-outline-offset-2`}
+        >
+          Show in tree
+        </button>
+      </div>
+
+      {/* tabs */}
+      <div
+        role="tablist"
+        aria-label={`${person.name} profile sections`}
+        className={`flex shrink-0 gap-1 overflow-x-auto border-b border-white/10 px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+          expanded ? "md:col-start-2 md:row-start-2" : ""
+        }`}
+      >
+        {TABS.map((t, i) => {
+          const active = t.id === tab;
+          return (
+            <button
+              key={t.id}
+              ref={(el) => {
+                tabRefs.current[i] = el;
+              }}
+              type="button"
+              role="tab"
+              id={`${uid}-tab-${t.id}`}
+              aria-selected={active}
+              aria-controls={`${uid}-panel`}
+              tabIndex={active ? 0 : -1}
+              onClick={() => setTab(t.id)}
+              onKeyDown={(e) => onTabKeyDown(e, i)}
+              className={`futura-medium relative shrink-0 px-3 py-3.5 text-[14px] transition-colors ${focusRing} focus-visible:-outline-offset-2 ${
+                active ? "text-white" : "text-soft-ivory/60 hover:text-white"
+              }`}
+            >
+              {t.label}
+              {active && <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-[#b4506f]" />}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* tab content */}
+      <div
+        role="tabpanel"
+        id={`${uid}-panel`}
+        aria-labelledby={`${uid}-tab-${tab}`}
+        aria-busy={profile?.status === "loading"}
+        tabIndex={0}
+        className={`fs-scroll min-h-0 flex-1 overflow-y-auto px-6 py-6 outline-none ${focusRing} focus-visible:-outline-offset-2 ${
+          expanded ? "md:col-start-2 md:row-start-3 md:px-10 md:py-10" : ""
+        }`}
+      >
+        <div className={expanded ? "max-w-[900px]" : ""}>
+          {actionError && <p role="alert" className="mb-4 rounded-lg border border-[#b4506f]/50 bg-[#5a1b3a]/25 px-3 py-2 text-sm text-[#f0a3b8]">{actionError}</p>}
+          {editing ? (
+            <form onSubmit={saveDetails} className="space-y-4">
+              <h3 className="futura-medium text-lg">Edit person details</h3>
+              <div className="grid grid-cols-2 gap-3">
+                {([ ["firstName", "First name"], ["middleName", "Middle name"], ["lastName", "Last name"], ["nickname", "Known as"], ["birthDate", "Date of birth"], ["birthPlace", "Place of birth"], ["deathDate", "Date of passing"], ["deathPlace", "Place of passing"], ["occupation", "Occupation"], ["currentLocation", "Current location"], ["marriageDate", "Marriage date"] ] as const).map(([key, label]) => (
+                  <label key={key} className="block text-xs text-soft-ivory/60">{label}<input value={draft[key]} type={key === "birthDate" || key === "deathDate" || key === "marriageDate" ? "date" : "text"} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]" /></label>
+                ))}
+              </div>
+              <label className="block text-xs text-soft-ivory/60">About<textarea value={draft.bio} onChange={(e) => setDraft((d) => ({ ...d, bio: e.target.value }))} rows={4} className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]" /></label>
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => { setEditing(false); setActionError(null); }} className="rounded-full border border-white/20 px-4 py-2 text-sm">Cancel</button><button disabled={saving || !draft.firstName.trim() || !draft.lastName.trim()} className="rounded-full bg-[#7b294d] px-5 py-2 text-sm disabled:opacity-50">{saving ? "Saving…" : "Save changes"}</button></div>
+            </form>
+          ) : <>
+          {tab === "overview" && <OverviewTab {...ctx} />}
+          {tab === "timeline" && <TimelineTab {...ctx} />}
+          {tab === "health" && <HealthTab {...ctx} />}
+          {tab === "connections" && <ConnectionsTab treeId={treeId} person={person} model={model} rels={rels} onChanged={onRelationshipsChanged} />}
+          {COMING_SOON[tab] && tab !== "connections" && <ComingSoonTab {...COMING_SOON[tab]!} />}
+          </>}
+        </div>
+      </div>
+    </aside>
+    </>
+  );
+}

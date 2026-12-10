@@ -38,6 +38,11 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().optional(),
   NEXT_PUBLIC_SITE_URL: z.string().url().optional(),
 
+  // ImageKit avatar storage
+  IMAGEKIT_PUBLIC_KEY: z.string().optional(),
+  IMAGEKIT_PRIVATE_KEY: z.string().optional(),
+  NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT: z.string().url().optional(),
+
   // Runtime
   PORT: z.preprocess(
     (val) => val ?? "3000",

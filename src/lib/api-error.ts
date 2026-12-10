@@ -46,6 +46,7 @@ export function handleApiError(error: unknown) {
       case "RelationshipNotFoundError":
       case "InvitationNotFoundError":
       case "ContributorNotFoundError":
+      case "UserNotFoundError":
         return errorResponse(error.message, 404);
  
       // ── 409 Conflict — the request is valid but collides with existing state ──
@@ -61,6 +62,7 @@ export function handleApiError(error: unknown) {
  
       // ── 400 Bad Request — malformed/invalid input relative to context ──
       case "InvalidRelationshipTypeError":
+      case "RelationshipCycleError":
       case "NodeNotInTreeError":
       case "InvalidTreeTypeForProfileError":
       case "DerivedRelationshipsRequireFamilyTreeError":

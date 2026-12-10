@@ -95,7 +95,10 @@ export interface CreateTreeNodeInput {
 /**
  * Data allowed when updating a tree node.
  */
-export type UpdateTreeNodeInput = Partial<CreateTreeNodeInput>;
+export type UpdateTreeNodeInput = Omit<Partial<CreateTreeNodeInput>, "birthDate" | "deathDate"> & {
+  birthDate?: Date | null;
+  deathDate?: Date | null;
+};
  
 export interface CreateRelationshipInput {
   sourceNodeId: string;
@@ -106,6 +109,8 @@ export interface CreateRelationshipInput {
   startDate?: Date;
   endDate?: Date;
   notes?: string;
+  /** Required when type is OTHER, e.g. "godfather". */
+  label?: string;
 }
  
 export interface UpdateRelationshipInput {
@@ -113,6 +118,8 @@ export interface UpdateRelationshipInput {
   startDate?: Date;
   endDate?: Date;
   notes?: string;
+  /** Only valid on OTHER relationships. */
+  label?: string;
 }
 
 export interface UpdateFamilyProfileInput {
@@ -120,7 +127,7 @@ export interface UpdateFamilyProfileInput {
   bloodGroup?: string;
   currentLocation?: string;
   nativePlace?: string;
-  marriageDate?: Date;
+  marriageDate?: Date | null;
   hereditaryDisorders?: string[];
 }
  
@@ -137,7 +144,9 @@ export interface UpdateTribeProfileInput {
 }
 
 export interface InviteContributorInput {
-  email: string;
+  /** Optional when invitedUserId is set (the server resolves it). */
+  email?: string;
+  invitedUserId?: string;
   role?: TreeMemberRole;
   message?: string;
 }

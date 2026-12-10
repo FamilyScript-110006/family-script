@@ -1,0 +1,501 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import {
+  DEFAULT_SUB_OPTION,
+  OTHER_LABEL_MAX,
+  OTHER_LINK_ENABLED,
+  RELATIONS,
+  getRelation,
+  relationNoun,
+  type Relation,
+} from "@/lib/tree/relation-map";
+import {
+  createPerson,
+  emptyForm,
+  validatePerson,
+  type FormErrors,
+  type PersonForm,
+  type Progress,
+} from "@/lib/tree/person-api";
+import type { ApiNode } from "@/lib/tree/types";
+
+import AddPersonDetails from "./AddPersonDetails";
+
+export type ConnectionChoice = {
+  connectedId: string;
+  relation: Relation;
+  subOption: string | null;
+};
+
+type Props = {
+  open: boolean;
+  onClose: () => void;
+  treeId: string;
+  /** Every node in the tree (the same list GET /api/trees/[treeId]/nodes returns). */
+  nodes: ApiNode[];
+  /** Selected node on the canvas, else the logged-in user's node. */
+  defaultConnectedId: string | null;
+  /** Called after the person was created; the parent reloads the tree and focuses them. */
+  onCreated: (nodeId: string) => void;
+};
+
+const nameOf = (n: ApiNode) => n.displayName?.trim() || `${n.firstName} ${n.lastName}`.trim();
+const yearOf = (n: ApiNode) => (n.birthDate ? new Date(n.birthDate).getFullYear() : null);
+
+function Avatar({ node, size = 28 }: { node: ApiNode; size?: number }) {
+  return node.avatarUrl ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={node.avatarUrl}
+      alt=""
+      width={size}
+      height={size}
+      className="rounded-full object-cover"
+      style={{ width: size, height: size }}
+    />
+  ) : (
+    <span
+      className="grid place-items-center rounded-full bg-[#5a1b3a] text-[12px] text-white"
+      style={{ width: size, height: size }}
+    >
+      {nameOf(node).charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------- Connected to */
+
+function ConnectedToSelect({
+  nodes,
+  value,
+  onChange,
+}: {
+  nodes: ApiNode[];
+  value: string | null;
+  onChange: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [hi, setHi] = useState(0);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const selected = nodes.find((n) => n.id === value) ?? null;
+
+  const list = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const sorted = [...nodes].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+    return needle ? sorted.filter((n) => nameOf(n).toLowerCase().includes(needle)) : sorted;
+  }, [nodes, q]);
+
+  useEffect(() => setHi(0), [q, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  const pick = (n: ApiNode) => {
+    onChange(n.id);
+    setOpen(false);
+    setQ("");
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHi((h) => Math.min(h + 1, list.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHi((h) => Math.max(h - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (list[hi]) pick(list[hi]);
+    } else if (e.key === "Escape") {
+      e.stopPropagation(); // close the list, not the whole modal
+      setOpen(false);
+    }
+  };
+
+  return (
+    <div ref={wrapRef} className="relative inline-block">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="futura-medium flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-[13px] text-soft-ivory"
+      >
+        {selected && <Avatar node={selected} size={22} />}
+        <span className="text-soft-ivory/70">Connected to:</span>
+        <strong className="font-semibold">{selected ? nameOf(selected) : "Choose a person"}</strong>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="absolute left-0 top-[calc(100%+8px)] z-20 w-[360px] rounded-2xl bg-[#fdfaf5] p-2 text-[#1b0b14] shadow-xl">
+          <input
+            autoFocus
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder="Type to filter"
+            aria-label="Filter people"
+            className="mb-1 w-full rounded-xl bg-black/5 px-3 py-2.5 text-[14px] outline-none"
+          />
+          <ul role="listbox" className="fs-scroll max-h-64 overflow-y-auto">
+            {list.length === 0 && <li className="px-3 py-3 text-[13px] text-black/50">No one found.</li>}
+            {list.map((n, i) => (
+              <li
+                key={n.id}
+                role="option"
+                aria-selected={n.id === value}
+                onMouseEnter={() => setHi(i)}
+                onClick={() => pick(n)}
+                className={`flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-[14px] ${
+                  i === hi ? "bg-black/8" : ""
+                }`}
+              >
+                <Avatar node={n} />
+                <span className="flex-1">{nameOf(n)}</span>
+                {yearOf(n) && <span className="text-[12px] text-black/45">b. {yearOf(n)}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------- Modal */
+
+export default function AddPersonModal({
+  open,
+  onClose,
+  treeId,
+  nodes,
+  defaultConnectedId,
+  onCreated,
+}: Props) {
+  const [step, setStep] = useState<1 | 2>(1);
+  const [tab, setTab] = useState<"new" | "existing">("new");
+  const [connectedId, setConnectedId] = useState<string | null>(defaultConnectedId);
+  const [relation, setRelation] = useState<Relation | null>("child");
+  const [subOption, setSubOption] = useState<string | null>(DEFAULT_SUB_OPTION.child ?? null);
+  const [connect, setConnect] = useState(true); // false after "Skip for now" in step 1
+  const [otherLabel, setOtherLabel] = useState("");
+
+  const [form, setForm] = useState<PersonForm>(emptyForm);
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const progress = useRef<Progress>({});
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // reset every time the modal opens
+  useEffect(() => {
+    if (!open) return;
+    setStep(1);
+    setTab("new");
+    setConnectedId(defaultConnectedId);
+    setRelation("child");
+    setSubOption(DEFAULT_SUB_OPTION.child ?? null);
+    setConnect(true);
+    setOtherLabel("");
+    setForm(emptyForm);
+    setErrors({});
+    setError(null);
+    setSubmitting(false);
+    progress.current = {};
+    dialogRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  if (!open) return null;
+
+  const connected = nodes.find((n) => n.id === connectedId) ?? null;
+  const connectedFirst = connected ? nameOf(connected).split(" ")[0] : "them";
+  const def = relation ? getRelation(relation) : null;
+  const who = form.fullName.trim() ? form.fullName.trim().split(" ")[0] : "They";
+  const noun = relationNoun(relation, subOption);
+
+  const pickRelation = (r: Relation) => {
+    setRelation(r);
+    setSubOption(DEFAULT_SUB_OPTION[r] ?? null);
+  };
+
+  const label = otherLabel.trim();
+  const canContinue = !!connectedId && !!relation && (relation !== "other" || !!label);
+  const partial = !!progress.current.nodeId;
+  const willConnect = connect && !!relation && !!connectedId;
+  const otherReady = relation === "other" && OTHER_LINK_ENABLED;
+  const indirect = willConnect && def && !def.direct && !otherReady;
+
+  const note = !willConnect
+    ? "They'll be added to unplaced people. Drag them onto a branch whenever you're ready."
+    : indirect
+      ? relation === "other"
+        ? "This kind of link can't be saved yet, so they'll be added to unplaced people for now."
+        : `A ${noun} link goes through someone in between, so they'll be added to unplaced people for now.`
+      : null;
+
+  const submit = async (skipConnection = false) => {
+    const found = validatePerson(form);
+    setErrors(found);
+    if (Object.keys(found).length) return;
+
+    const plan =
+      !skipConnection && willConnect
+        ? {
+            relation: relation!,
+            subOption,
+            connectedId: connectedId!,
+            ...(relation === "other" ? { label } : {}),
+          }
+        : null;
+
+    setSubmitting(true);
+    setError(null);
+    try {
+      await createPerson(treeId, form, plan, progress.current);
+      onCreated(progress.current.nodeId!);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Something went wrong.";
+      setError(
+        progress.current.nodeId
+          ? `${who === "They" ? "They were" : `${who} was`} added, but a later step failed: ${msg} They're in unplaced people until this works. Retry, or keep them as they are.`
+          : `Couldn't add this person: ${msg}`,
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // After a partial failure "Keep as unplaced" just finishes with what exists.
+  const onSkip = () => (partial ? onCreated(progress.current.nodeId!) : submit(true));
+
+  return (
+    <div
+      className="fixed inset-0 z-[2200] grid place-items-center bg-black/60 p-4 backdrop-blur-sm"
+      onMouseDown={(e) => e.target === e.currentTarget && !submitting && onClose()}
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="add-person-title"
+        tabIndex={-1}
+        onKeyDown={(e) => e.key === "Escape" && !submitting && onClose()}
+        className="futura-medium fs-scroll relative max-h-[92vh] w-full max-w-[950px] overflow-y-auto rounded-[28px] border border-white/10 bg-[#1b0b14]/95 p-10 text-soft-ivory outline-none"
+      >
+        {/* progress */}
+        <div className="mb-8 flex gap-2" aria-label={`Step ${step} of 2`}>
+          <span className="h-[3px] w-14 rounded bg-white" />
+          <span className={`h-[3px] w-14 rounded ${step === 2 ? "bg-white" : "bg-white/25"}`} />
+        </div>
+
+        {/* tabs + close */}
+        <div className="absolute right-8 top-8 flex items-center gap-6">
+          <div role="tablist" className="flex gap-8 border-b border-white/10">
+            {(
+              [
+                ["new", "New person"],
+                ["existing", "Already on Family Script"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={tab === id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`-mb-px border-b pb-3 text-[16px] ${
+                  tab === id ? "border-[#b4506f] text-white" : "border-transparent text-soft-ivory/55"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            disabled={submitting}
+            className="grid h-10 w-10 place-items-center rounded-full bg-white/5 hover:bg-white/10 disabled:opacity-40"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+
+        {tab === "existing" ? (
+          <div className="py-20 text-center text-soft-ivory/60">
+            {/* Slice 6 */}
+            Search for people already on Family Script is coming next.
+          </div>
+        ) : step === 2 ? (
+          <>
+            <p className="text-[12px] uppercase tracking-[0.18em] text-soft-ivory/55">Add what you know</p>
+            <h2 id="add-person-title" className="mb-8 mt-3 text-[38px] leading-tight">
+              Give this branch a name.
+            </h2>
+            <AddPersonDetails
+              treeId={treeId}
+              form={form}
+              setForm={setForm}
+              errors={errors}
+              submitting={submitting}
+              error={error}
+              partial={partial}
+              note={note}
+              canSkip={willConnect || partial}
+              onBack={() => setStep(1)}
+              onSkip={onSkip}
+              onSubmit={() => submit(false)}
+            />
+          </>
+        ) : (
+          <>
+            <p className="text-[12px] uppercase tracking-[0.18em] text-soft-ivory/55">Choose the connection</p>
+            <h2 id="add-person-title" className="mt-3 text-[38px] leading-tight">
+              Who are you adding?
+            </h2>
+            <p className="mt-2 text-[16px] text-soft-ivory/75">Start with how they&rsquo;re connected.</p>
+
+            <div className="mt-6">
+              <ConnectedToSelect nodes={nodes} value={connectedId} onChange={setConnectedId} />
+            </div>
+
+            {/* relation tiles */}
+            <div role="radiogroup" aria-label="Relation" className="mt-6 grid grid-cols-5 gap-3">
+              {RELATIONS.map((r) => {
+                const active = relation === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => pickRelation(r.id)}
+                    className={`flex h-[94px] flex-col items-center justify-center gap-3 rounded-xl border text-[14px] transition-colors ${
+                      active
+                        ? "border-[#b4506f] bg-[#4a1230]/60"
+                        : "border-white/12 bg-white/[0.03] hover:bg-white/[0.07]"
+                    }`}
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                      <circle cx="12" cy="5" r="2" />
+                      <circle cx="6" cy="19" r="2" />
+                      <circle cx="18" cy="19" r="2" />
+                      <path d="M12 7v4M12 11 6 17M12 11l6 6" />
+                    </svg>
+                    {r.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* preview */}
+            <div className="mt-6 grid h-[110px] place-items-center rounded-xl border border-white/10 bg-white/[0.02] px-6 text-center text-[17px]" aria-live="polite">
+              {relation === "other" ? (
+                <span>
+                  {label
+                    ? `${who} will be ${connectedFirst}\u2019s ${label}.`
+                    : `${who} will be connected to ${connectedFirst}.`}
+                </span>
+              ) : (
+                <span>
+                  {who} will be {connectedFirst}&rsquo;s {noun}.
+                </span>
+              )}
+            </div>
+
+            {/* sub-options, animated open/close */}
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                def?.subOptions || relation === "other"
+                  ? "grid-rows-[1fr] opacity-100"
+                  : "grid-rows-[0fr] opacity-0"
+              }`}
+              aria-hidden={!def?.subOptions && relation !== "other"}
+            >
+              <div className="overflow-hidden">
+                {relation === "other" && (
+                  <div className="pt-4">
+                    <label htmlFor="ap-other" className="mb-2 block text-[14px] text-soft-ivory/85">
+                      Describe the relation
+                    </label>
+                    <input
+                      id="ap-other"
+                      value={otherLabel}
+                      maxLength={OTHER_LABEL_MAX}
+                      onChange={(e) => setOtherLabel(e.target.value)}
+                      placeholder="e.g. godfather, family friend"
+                      className="futura-medium w-full rounded-xl border border-white/12 bg-white/[0.05] px-4 py-3.5 text-[16px] text-soft-ivory outline-none placeholder:text-soft-ivory/35 focus:border-[#b4506f]"
+                    />
+                    <p className="mt-2 text-right text-[12px] text-soft-ivory/45">
+                      {otherLabel.length}/{OTHER_LABEL_MAX}
+                    </p>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2 pt-4" role="radiogroup" aria-label="Type of connection">
+                  {def?.subOptions?.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={subOption === s.id}
+                      onClick={() => setSubOption(s.id)}
+                      className={`rounded-full border px-4 py-2 text-[13px] transition-colors ${
+                        subOption === s.id
+                          ? "border-[#b4506f] bg-[#4a1230]/60 text-white"
+                          : "border-white/15 text-soft-ivory/80 hover:bg-white/5"
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* footer */}
+            <div className="mt-8 flex items-center justify-between border-t border-white/10 pt-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setConnect(false);
+                  setStep(2);
+                }}
+                className="text-[16px] underline underline-offset-4"
+              >
+                Skip for now
+              </button>
+              <button
+                type="button"
+                disabled={!canContinue}
+                onClick={() => {
+                  setConnect(true);
+                  setStep(2);
+                }}
+                className="flex items-center gap-2 rounded-full bg-[#4a1230] px-7 py-3.5 text-[16px] text-white disabled:opacity-40"
+              >
+                Continue <span aria-hidden>&rarr;</span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

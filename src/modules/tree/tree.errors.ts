@@ -1,3 +1,5 @@
+import { PARENT_CYCLE_MESSAGE } from "@/lib/tree/relationship-rules";
+
 /**
  * Thrown when a tree lookup does not return a matching record.
  * Use this to translate missing resources into a 404-style response.
@@ -133,6 +135,26 @@ export class RelationshipAlreadyExistsError extends Error {
     this.name = "RelationshipAlreadyExistsError";
   }
 }
+/**
+ * Thrown when a PARENT edge would make someone their own ancestor.
+ */
+export class RelationshipCycleError extends Error {
+  constructor() {
+    super(PARENT_CYCLE_MESSAGE);
+    this.name = "RelationshipCycleError";
+  }
+}
+
+/**
+ * Thrown when a user id (e.g. in a connection request) matches no user.
+ */
+export class UserNotFoundError extends Error {
+  constructor() {
+    super("That person could not be found on Family Script.");
+    this.name = "UserNotFoundError";
+  }
+}
+
 /**
  * Thrown when a family-profile update is attempted on a node
  * that doesn't belong to a FAMILY-type tree.

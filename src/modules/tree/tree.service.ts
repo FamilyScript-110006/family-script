@@ -19,8 +19,8 @@ import {
   RelationshipAlreadyExistsError
 } from "./tree.errors";
 import { UpdateFamilyProfileInput } from "./tree.types";
-import { InvalidTreeTypeForProfileError } from "./tree.errors";
-import { TreeType } from "@prisma/client";
+import { InvalidTreeTypeForProfileError, InvalidTreeOperationError } from "./tree.errors";
+import { TreeType, RelationshipType } from "@prisma/client";
 import { UpdateOrganizationProfileInput, UpdateTribeProfileInput } from "./tree.types";
 
 import crypto from "crypto";
@@ -36,7 +36,14 @@ import {
   ContributorAlreadyExistsError,
 } from "./tree.errors";
 import { Tree, TreeMemberRole, InvitationStatus } from "@prisma/client";
-import { canInviteMembers, canManageMembers } from "./tree.permissions";
+import {
+  canDeleteTree,
+  canEditTree,
+  canInviteMembers,
+  canManageMembers,
+  canViewTree,
+  isAdmin,
+} from "./tree.permissions";
 import { InsufficientPermissionsError } from "./tree.errors";
 import { TimelineEvent, GraphNode, GraphEdge, TreeAnalytics } from "./tree.validator";
 import { DerivedRelationshipsRequireFamilyTreeError } from "./tree.errors";
@@ -76,19 +83,60 @@ export class TreeService {
   }
 
   /**
-   * Loads a tree by its database ID.
+   * Loads a tree together with the caller's role in it.
    *
-   * userId is currently accepted so this method can be used
-   * for service-level access checks.
+   * Owners are resolved from tree.ownerId, everyone else needs a TreeMember
+   * row. Anyone without access (and soft-deleted trees) gets
+   * TreeNotFoundError, so tree ids cannot be probed.
    */
-  async getTreeById(treeId: string, userId: string) {
+  private async loadTreeWithRole(treeId: string, userId: string) {
     const tree = await this.treeRepository.findById(treeId);
 
-    if (!tree) {
+    if (!tree || tree.deletedAt) {
       throw new TreeNotFoundError();
     }
 
+    const role = userId ? await this.resolveMemberRole(tree, userId) : null;
+
+    if (!role || !canViewTree(role)) {
+      throw new TreeNotFoundError();
+    }
+
+    return { tree, role };
+  }
+
+  /**
+   * Loads a tree the caller is allowed to VIEW. Every read path goes through
+   * here, so this is the single place that decides who can see a tree.
+   */
+  async getTreeById(treeId: string, userId: string) {
+    const { tree } = await this.loadTreeWithRole(treeId, userId);
+
     return tree;
+  }
+
+  /**
+   * Loads a tree and requires the caller's role to pass `allowed`.
+   * Throws InsufficientPermissionsError (403) for members who lack the role.
+   */
+  private async requireRole(
+    treeId: string,
+    userId: string,
+    allowed: (role: TreeMemberRole) => boolean,
+    action: string
+  ) {
+    const { tree, role } = await this.loadTreeWithRole(treeId, userId);
+
+    if (!allowed(role)) {
+      throw new InsufficientPermissionsError(action);
+    }
+
+    return tree;
+  }
+
+  /** Public permission guard for routes that upload assets before attaching them to a node. */
+  async assertCanEditTree(treeId: string, userId: string, action = "edit this tree") {
+    await this.requireRole(treeId, userId, canEditTree, action);
   }
 
   /**
@@ -122,7 +170,7 @@ export class TreeService {
     userId: string,
     data: UpdateTreeInput
   ) {
-    await this.getTreeById(id, userId);
+    await this.requireRole(id, userId, isAdmin, "update this tree");
 
     return this.treeRepository.update(id, data);
   }
@@ -131,8 +179,8 @@ export class TreeService {
    * Marks the tree as archived so it is hidden from
    * normal use without removing the database record.
    */
-  async archiveTree(id: string) {
-    await this.getTreeById(id, "");
+  async archiveTree(id: string, userId: string) {
+    await this.requireRole(id, userId, isAdmin, "archive this tree");
 
     return this.treeRepository.update(id, {
       isArchived: true,
@@ -142,8 +190,8 @@ export class TreeService {
   /**
    * Reverses an archive operation by restoring the tree.
    */
-  async restoreTree(id: string) {
-    await this.getTreeById(id, "");
+  async restoreTree(id: string, userId: string) {
+    await this.requireRole(id, userId, isAdmin, "restore this tree");
 
     return this.treeRepository.restore(id);
   }
@@ -153,7 +201,7 @@ export class TreeService {
    * be recovered later.
    */
   async deleteTree(treeId: string, userId: string) {
-    await this.getTreeById(treeId, userId);
+    await this.requireRole(treeId, userId, canDeleteTree, "delete this tree");
 
     return this.treeRepository.softDelete(treeId);
   }
@@ -163,14 +211,49 @@ export class TreeService {
    * Confirms the tree exists first so nodes can't be attached to
    * a tree that was never created (or has since been deleted).
    */
-  async addTreeNode(treeId: string, userId: string, data: CreateTreeNodeInput) {
-    await this.getTreeById(treeId, userId);
- 
-    return this.treeRepository.createNode(treeId, data);
+  async addTreeNode(
+    treeId: string,
+    userId: string,
+    data: CreateTreeNodeInput,
+    options: { linkToCurrentUser?: boolean } = {}
+  ) {
+    await this.requireRole(treeId, userId, canEditTree, "add people to this tree");
+
+    // linkedUserId is never taken from the request: the server decides who a
+    // node is linked to. Strip it in case a caller passes it anyway.
+    const fields = { ...data };
+    delete fields.linkedUserId;
+
+    if (options.linkToCurrentUser) {
+      const existing = await this.treeRepository.findNodeByLinkedUser(treeId, userId);
+
+      if (existing) {
+        throw new InvalidTreeOperationError(
+          "You are already linked to a person in this tree."
+        );
+      }
+
+      return this.treeRepository.createNode(treeId, {
+        ...fields,
+        linkedUser: { connect: { id: userId } },
+      });
+    }
+
+    return this.treeRepository.createNode(treeId, fields);
   }
  
   /**
+   * Loads a single node for a caller who has view access to the tree.
+   */
+  async getTreeNode(treeId: string, nodeId: string, userId: string) {
+    await this.getTreeById(treeId, userId);
+
+    return this.getTreeNodeById(treeId, nodeId);
+  }
+
+  /**
    * Loads a single node, scoped to its tree.
+   * Does NOT check access: callers must have verified it already.
    */
   async getTreeNodeById(treeId: string, nodeId: string) {
     const node = await this.treeRepository.findNodeById(treeId, nodeId);
@@ -197,18 +280,25 @@ export class TreeService {
   async updateTreeNode(
     treeId: string,
     nodeId: string,
+    userId: string,
     data: UpdateTreeNodeInput
   ) {
+    await this.requireRole(treeId, userId, canEditTree, "edit people in this tree");
     await this.getTreeNodeById(treeId, nodeId);
+
+    // linkedUserId is not editable through this path (see addTreeNode).
+    const fields = { ...data };
+    delete fields.linkedUserId;
  
-    return this.treeRepository.updateNode(nodeId, data);
+    return this.treeRepository.updateNode(nodeId, fields);
   }
  
   /**
    * Soft deletes a node so the record can potentially be
    * recovered later.
    */
-  async deleteTreeNode(treeId: string, nodeId: string) {
+  async deleteTreeNode(treeId: string, nodeId: string, userId: string) {
+    await this.requireRole(treeId, userId, canEditTree, "remove people from this tree");
     await this.getTreeNodeById(treeId, nodeId);
  
     return this.treeRepository.softDeleteNode(nodeId);
@@ -229,7 +319,12 @@ export class TreeService {
     userId: string,
     data: CreateRelationshipInput
   ) {
-    const tree = await this.getTreeById(treeId, userId);
+    const tree = await this.requireRole(
+      treeId,
+      userId,
+      canEditTree,
+      "edit relationships in this tree"
+    );
  
     const allowedTypes = RELATIONSHIP_TYPES_BY_TREE_TYPE[tree.type];
     if (!allowedTypes.includes(data.type)) {
@@ -261,7 +356,16 @@ export class TreeService {
   /**
    * Loads a single relationship, scoped to its tree.
    */
-  async getRelationshipById(treeId: string, relationshipId: string) {
+  async getRelationshipById(treeId: string, relationshipId: string, userId: string) {
+    await this.getTreeById(treeId, userId);
+
+    return this.findRelationshipOrThrow(treeId, relationshipId);
+  }
+
+  /**
+   * Loads a relationship scoped to its tree. Does NOT check access.
+   */
+  private async findRelationshipOrThrow(treeId: string, relationshipId: string) {
     const relationship = await this.treeRepository.findRelationshipById(
       treeId,
       relationshipId
@@ -291,9 +395,15 @@ export class TreeService {
   async updateRelationship(
     treeId: string,
     relationshipId: string,
+    userId: string,
     data: UpdateRelationshipInput
   ) {
-    await this.getRelationshipById(treeId, relationshipId);
+    await this.requireRole(treeId, userId, canEditTree, "edit relationships in this tree");
+    const existing = await this.findRelationshipOrThrow(treeId, relationshipId);
+
+    if (data.label !== undefined && existing.type !== RelationshipType.OTHER) {
+      throw new InvalidTreeOperationError("A label can only be set on an OTHER relationship.");
+    }
  
     return this.treeRepository.updateRelationship(relationshipId, data);
   }
@@ -301,8 +411,9 @@ export class TreeService {
   /**
    * Deletes a relationship.
    */
-  async deleteRelationship(treeId: string, relationshipId: string) {
-    await this.getRelationshipById(treeId, relationshipId);
+  async deleteRelationship(treeId: string, relationshipId: string, userId: string) {
+    await this.requireRole(treeId, userId, canEditTree, "edit relationships in this tree");
+    await this.findRelationshipOrThrow(treeId, relationshipId);
  
     return this.treeRepository.deleteRelationship(relationshipId);
   }
@@ -334,7 +445,12 @@ export class TreeService {
     nodeId: string,
     data: UpdateFamilyProfileInput
   ) {
-    const tree = await this.getTreeById(treeId, userId);
+    const tree = await this.requireRole(
+      treeId,
+      userId,
+      canEditTree,
+      "edit profiles in this tree"
+    );
  
     if (tree.type !== TreeType.FAMILY) {
       throw new InvalidTreeTypeForProfileError(TreeType.FAMILY, tree.type);
@@ -365,7 +481,12 @@ export class TreeService {
     nodeId: string,
     data: UpdateOrganizationProfileInput
   ) {
-    const tree = await this.getTreeById(treeId, userId);
+    const tree = await this.requireRole(
+      treeId,
+      userId,
+      canEditTree,
+      "edit profiles in this tree"
+    );
  
     if (tree.type !== TreeType.ORGANIZATION) {
       throw new InvalidTreeTypeForProfileError(TreeType.ORGANIZATION, tree.type);
@@ -396,7 +517,12 @@ export class TreeService {
     nodeId: string,
     data: UpdateTribeProfileInput
   ) {
-    const tree = await this.getTreeById(treeId, userId);
+    const tree = await this.requireRole(
+      treeId,
+      userId,
+      canEditTree,
+      "edit profiles in this tree"
+    );
  
     if (tree.type !== TreeType.TRIBE) {
       throw new InvalidTreeTypeForProfileError(TreeType.TRIBE, tree.type);

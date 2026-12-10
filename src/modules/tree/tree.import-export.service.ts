@@ -1,6 +1,9 @@
 import { PrismaClient, TreeType, TreeVisibility } from "@prisma/client";
 import PDFDocument from "pdfkit";
 
+import { TreeNotFoundError } from "./tree.errors";
+import { canViewTree } from "./tree.permissions";
+
 interface ExportOptions {
   format: "JSON" | "CSV" | "PDF";
 }
@@ -68,6 +71,23 @@ export class TreeImportExportService {
   constructor(private readonly db: PrismaClient) {}
 
   /**
+   * Only the owner and tree members may export. Everyone else gets the same
+   * "not found" as a missing tree.
+   */
+  private async assertCanView(tree: { id: string; ownerId: string }, userId: string) {
+    if (tree.ownerId === userId) return;
+
+    const member = await this.db.treeMember.findUnique({
+      where: { treeId_userId: { treeId: tree.id, userId } },
+      select: { role: true },
+    });
+
+    if (!member || !canViewTree(member.role)) {
+      throw new TreeNotFoundError();
+    }
+  }
+
+  /**
    * Export an entire tree.
    *
    * JSON = full backup
@@ -83,9 +103,11 @@ export class TreeImportExportService {
       where: { id: treeId },
     });
 
-    if (!tree) {
-      throw new Error("Tree not found.");
+    if (!tree || tree.deletedAt) {
+      throw new TreeNotFoundError();
     }
+
+    await this.assertCanView(tree, userId);
 
     const nodes = await this.db.treeNode.findMany({
       where: {
@@ -466,7 +488,6 @@ export class TreeImportExportService {
           : row.isLiving?.toLowerCase() === "true",
       bio: row.bio || null,
       avatarUrl: row.avatarUrl || null,
-      linkedUserId: row.linkedUserId || null,
       occupation: row.occupation || null,
       bloodGroup: row.bloodGroup || null,
     }));
@@ -576,7 +597,6 @@ export class TreeImportExportService {
             isLiving: node.isLiving ?? undefined,
             bio: node.bio ?? undefined,
             avatarUrl: node.avatarUrl ?? undefined,
-            linkedUserId: node.linkedUserId ?? undefined,
             occupation: node.occupation ?? undefined,
             bloodGroup: node.bloodGroup ?? undefined,
             metadata: node.metadata ?? undefined,

@@ -2,7 +2,8 @@
 //
 // Pure graph-traversal logic for deriving genealogical relationship
 // labels (grandmother, cousin, aunt/uncle, in-law, ...) from the
-// stored PARENT / SPOUSE / PARTNER / SIBLING / GUARDIAN edges.
+// stored PARENT / SPOUSE / PARTNER / SIBLING / GUARDIAN edges (plus
+// free-text OTHER links, which are passed through with their own label).
 //
 // Deliberately kept free of Prisma client calls and Next.js concerns
 // so it can be unit-tested with plain node/relationship fixtures.
@@ -149,6 +150,9 @@ export function deriveRelationships(
   const declaredSiblings = new Map<string, Set<string>>();
   const guardianOf = new Map<string, Set<string>>(); // guardianId -> Set<wardId>
   const wardOf = new Map<string, Set<string>>(); // wardId -> Set<guardianId>
+  // OTHER edges: sourceId -> [{ targetId, label }]. Non-hierarchical, so they
+  // never feed the ancestor/descendant walk below.
+  const otherLinks = new Map<string, Array<{ targetId: string; label: string }>>();
 
   for (const rel of relationships) {
     switch (rel.type) {
@@ -167,6 +171,13 @@ export function deriveRelationships(
       case RelationshipType.GUARDIAN:
         addEdge(guardianOf, rel.sourceNodeId, rel.targetNodeId);
         addEdge(wardOf, rel.targetNodeId, rel.sourceNodeId);
+        break;
+      case RelationshipType.OTHER:
+        if (rel.label) {
+          const list = otherLinks.get(rel.sourceNodeId) ?? [];
+          list.push({ targetId: rel.targetNodeId, label: rel.label });
+          otherLinks.set(rel.sourceNodeId, list);
+        }
         break;
       default:
         break; // MANAGER / FRIEND don't apply to FAMILY trees
@@ -270,6 +281,14 @@ export function deriveRelationships(
       label: genderedLabel(node?.gender, "Husband", "Wife", "Spouse/Partner"),
       viaMarriage: false,
     });
+  }
+
+  // Free-text OTHER links, read in the direction they were stored: the target
+  // is "<label>" of the source (e.g. source = Rakesh, target = godfather).
+  // A blood/marriage label already found for the same person wins.
+  for (const link of otherLinks.get(rootNodeId) ?? []) {
+    if (labeled.has(link.targetId)) continue;
+    derived.push({ nodeId: link.targetId, label: link.label, viaMarriage: false });
   }
 
   // Direct guardian/ward.

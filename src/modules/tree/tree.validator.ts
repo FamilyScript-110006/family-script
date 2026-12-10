@@ -99,7 +99,7 @@ export type InviteMemberSchema = z.infer<typeof inviteMemberSchema>;
 export type UpdateMemberRoleSchema = z.infer<typeof updateMemberRoleSchema>;
 export type TreeQuerySchema = z.infer<typeof treeQuerySchema>;
 
-export const createTreeNodeSchema = z.object({
+const treeNodeFields = z.object({
   firstName: z
     .string()
     .trim()
@@ -119,9 +119,9 @@ export const createTreeNodeSchema = z.object({
  
   gender: z.nativeEnum(Gender).optional(),
  
-  birthDate: z.coerce.date().optional(),
+  birthDate: z.preprocess((value) => value === null ? null : value, z.coerce.date().nullable()).optional(),
   birthPlace: z.string().trim().max(255).optional(),
-  deathDate: z.coerce.date().optional(),
+  deathDate: z.preprocess((value) => value === null ? null : value, z.coerce.date().nullable()).optional(),
   deathPlace: z.string().trim().max(255).optional(),
   isLiving: z.boolean().optional(),
  
@@ -130,14 +130,25 @@ export const createTreeNodeSchema = z.object({
   occupation: z.string().trim().max(255).optional(),
   bloodGroup: z.string().trim().max(10).optional(),
  
-  // Optional link to a registered platform user (e.g. inviting them later)
-  linkedUserId: z.cuid().optional(),
+});
+
+/**
+ * Create Tree Node
+ *
+ * linkedUserId is deliberately NOT accepted from the client: the server sets
+ * it. `isSelf` means "this person is me" and links the node to the signed-in
+ * user. Unknown keys (including a stale linkedUserId) are stripped by Zod.
+ */
+export const createTreeNodeSchema = treeNodeFields.extend({
+  birthDate: z.coerce.date().optional(),
+  deathDate: z.coerce.date().optional(),
+  isSelf: z.boolean().optional(),
 });
  
 /**
  * Update Tree Node
  */
-export const updateTreeNodeSchema = createTreeNodeSchema.partial();
+export const updateTreeNodeSchema = treeNodeFields.partial();
  
 /**
  * Node ID Param
@@ -169,10 +180,21 @@ export const createRelationshipSchema = z.object({
   endDate: z.coerce.date().optional(),
  
   notes: z.string().trim().max(1000).optional(),
+
+  // Free-text description, e.g. "godfather". Required for OTHER, not allowed otherwise.
+  label: z.string().trim().min(1, "Label cannot be empty.").max(100, "Label cannot exceed 100 characters.").optional(),
 })
   .refine((data) => data.sourceNodeId !== data.targetNodeId, {
     message: "A node cannot have a relationship with itself.",
     path: ["targetNodeId"],
+  })
+  .refine((data) => data.type !== RelationshipType.OTHER || !!data.label, {
+    message: "A label is required for an OTHER relationship.",
+    path: ["label"],
+  })
+  .refine((data) => data.type === RelationshipType.OTHER || !data.label, {
+    message: "A label is only allowed for an OTHER relationship.",
+    path: ["label"],
   });
  
 /**
@@ -185,6 +207,8 @@ export const updateRelationshipSchema = z.object({
   startDate: z.coerce.date().optional(),
   endDate: z.coerce.date().optional(),
   notes: z.string().trim().max(1000).optional(),
+  // Only applied to OTHER relationships (the service rejects it otherwise).
+  label: z.string().trim().min(1).max(100).optional(),
 });
  
 /**
@@ -218,7 +242,7 @@ export const updateFamilyProfileSchema = z.object({
   bloodGroup: z.string().trim().max(10).optional(),
   currentLocation: z.string().trim().max(255).optional(),
   nativePlace: z.string().trim().max(255).optional(),
-  marriageDate: z.coerce.date().optional(),
+  marriageDate: z.preprocess((value) => value === null ? null : value, z.coerce.date().nullable()).optional(),
   hereditaryDisorders: z.array(z.string().trim().max(100)).optional(),
 });
  

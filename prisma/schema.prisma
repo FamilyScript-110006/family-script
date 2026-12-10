@@ -263,6 +263,7 @@ enum RelationshipType {
 
   // Tribe relationships
   FRIEND
+  OTHER
 }
 
 enum ParentRelationshipKind {
@@ -475,6 +476,7 @@ model Relationship {
   endDate   DateTime?
 
   notes String? @db.Text
+  label   String?  @db.VarChar(100)
 
   createdById String
   createdBy   User   @relation("RelationshipCreator", fields: [createdById], references: [id])
