@@ -25,7 +25,7 @@ export default async function CandidateSettingsPage() {
   const { user } = session;
 
   return (
-    <main className="min-h-screen bg-[#f7f4ed] px-6 pb-20 pt-32 text-[#241f1a] sm:px-10 lg:px-16">
+    <main className="min-h-screen bg-[#f7f4ed] px-6 pb-20 pt-10 text-[#241f1a] sm:px-10 lg:px-16">
       <div className="mx-auto max-w-3xl">
         <p className="futura-medium text-sm uppercase tracking-[0.22em] text-[#8a6a2f]">
           Account

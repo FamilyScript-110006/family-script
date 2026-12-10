@@ -6,16 +6,7 @@
  * !! RelationshipStatus. Check schema.prisma and fix them in this file only.
  */
 
-export type Relation =
-  | "parent"
-  | "partner"
-  | "child"
-  | "sibling"
-  | "grandparent"
-  | "grandchild"
-  | "auntUncle"
-  | "cousin"
-  | "other";
+export type Relation = "parent" | "partner" | "sibling";
 
 export type SubOption = {
   id: string;
@@ -35,7 +26,16 @@ export type RelationDef = {
 };
 
 export const RELATIONS: RelationDef[] = [
-  { id: "parent", label: "Parent", noun: "parent", direct: true },
+  {
+    id: "parent",
+    label: "Parent / Child",
+    noun: "parent",
+    direct: true,
+    subOptions: [
+      { id: "parent", label: "Parent", noun: "parent" },
+      { id: "child", label: "Child", noun: "child" },
+    ],
+  },
   {
     id: "partner",
     label: "Partner",
@@ -47,55 +47,23 @@ export const RELATIONS: RelationDef[] = [
       { id: "former", label: "Former", noun: "former partner" },
     ],
   },
-  {
-    id: "child",
-    label: "Child",
-    noun: "child",
-    direct: true,
-    subOptions: [
-      { id: "biological", label: "Biological", noun: "child" },
-      { id: "adopted", label: "Adopted", noun: "adopted child" },
-      { id: "step", label: "Step", noun: "stepchild" },
-      { id: "guardian", label: "Guardian", noun: "ward" },
-    ],
-  },
   { id: "sibling", label: "Sibling", noun: "sibling", direct: true },
-  { id: "grandparent", label: "Grandparent", noun: "grandparent", direct: false },
-  { id: "grandchild", label: "Grandchild", noun: "grandchild", direct: false },
-  { id: "auntUncle", label: "Aunt/Uncle", noun: "aunt or uncle", direct: false },
-  { id: "cousin", label: "Cousin", noun: "cousin", direct: false },
-  { id: "other", label: "Other", noun: "connection", direct: false },
 ];
 
 /** Sub-option chosen automatically when a relation is picked. */
 export const DEFAULT_SUB_OPTION: Partial<Record<Relation, string>> = {
-  child: "biological",
+  parent: "parent",
   partner: "married",
 };
 
 // ---- schema.prisma values (edit here if they differ) -----------------------
-const PARENT_KIND: Record<string, string> = {
-  biological: "BIOLOGICAL",
-  adopted: "ADOPTED",
-  step: "STEP",
-  guardian: "GUARDIAN",
-};
 const STATUS_ENDED = "ENDED";
-
-/**
- * Needs the OTHER type + label column on the backend (option B migration).
- * Set to false to go back to creating "Other" people without a link.
- */
-export const OTHER_LINK_ENABLED = true;
-export const OTHER_LABEL_MAX = 100;
 // -----------------------------------------------------------------------------
 
 export type CreateRelationshipPayload = {
   sourceNodeId: string;
   targetNodeId: string;
-  type: "PARENT" | "SPOUSE" | "PARTNER" | "SIBLING" | "GUARDIAN" | "OTHER";
-  /** Only for type OTHER, e.g. "godfather". */
-  label?: string;
+  type: "PARENT" | "SPOUSE" | "PARTNER" | "SIBLING";
   parentKind?: string;
   status?: string;
   startDate?: string;
@@ -116,31 +84,21 @@ export function relationNoun(relation: Relation | null, subOption?: string | nul
 
 /**
  * Builds the body for POST /api/trees/[treeId]/relationships.
- * Returns null when the relation is not a single stored edge (grandparent,
- * grandchild, aunt/uncle, cousin) or when "other" is not enabled yet.
+ * Returns null only for an unsupported relation value.
  */
 export function buildRelationshipPayload(args: {
   relation: Relation;
   subOption?: string | null;
   connectedId: string;
   newId: string;
-  /** Free-text description, only used for "other". */
-  label?: string;
 }): CreateRelationshipPayload | null {
-  const { relation, subOption, connectedId, newId, label } = args;
+  const { relation, subOption, connectedId, newId } = args;
 
   switch (relation) {
     case "parent":
-      // source = parent, target = child
-      return { sourceNodeId: newId, targetNodeId: connectedId, type: "PARENT" };
-
-    case "child":
-      return {
-        sourceNodeId: connectedId,
-        targetNodeId: newId,
-        type: "PARENT",
-        parentKind: PARENT_KIND[subOption ?? "biological"] ?? PARENT_KIND.biological,
-      };
+      return subOption === "child"
+        ? { sourceNodeId: connectedId, targetNodeId: newId, type: "PARENT" }
+        : { sourceNodeId: newId, targetNodeId: connectedId, type: "PARENT" };
 
     case "partner": {
       const sub = subOption ?? "married";
@@ -154,12 +112,6 @@ export function buildRelationshipPayload(args: {
 
     case "sibling":
       return { sourceNodeId: connectedId, targetNodeId: newId, type: "SIBLING" };
-
-    case "other": {
-      const text = label?.trim();
-      if (!OTHER_LINK_ENABLED || !text) return null;
-      return { sourceNodeId: connectedId, targetNodeId: newId, type: "OTHER", label: text };
-    }
 
     default:
       return null;

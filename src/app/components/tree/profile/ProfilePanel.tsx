@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type FormEvent } from "react";
 
 import type { Person, TreeModel } from "@/lib/tree/layout";
 import { AVATAR_ACCEPT } from "@/lib/storage/image-validation";
@@ -34,6 +34,8 @@ const COMING_SOON: Partial<Record<TabId, { title: string; blurb: string }>> = {
   scripts: { title: "Scripts", blurb: "Stories and letters that belong to this person." },
   connections: { title: "Connections", blurb: "Everyone this person is linked to, and how." },
 };
+
+const CLOSE_DURATION = 300;
 
 const focusRing =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d98aa8]";
@@ -85,13 +87,48 @@ export default function ProfilePanel({
 }: Props) {
   const uid = useId();
   const panelRef = useRef<HTMLElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const closeTimer = useRef<number | null>(null);
+
+  // Keep the panel mounted until its exit animation completes.
+  const finishClose = useCallback(() => {
+    if (!closingRef.current) return;
+    closingRef.current = false;
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+    onClose();
+  }, [onClose]);
+
+  const requestClose = useCallback(() => {
+    if (closingRef.current) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      onClose();
+      return;
+    }
+    closingRef.current = true;
+    setMenuOpen(false);
+    setClosing(true);
+    // Fallback if animationend does not fire.
+    closeTimer.current = window.setTimeout(finishClose, CLOSE_DURATION + 100);
+  }, [finishClose, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+      closingRef.current = false;
+    };
+  }, []);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [tab, setTab] = useState<TabId>("overview"); // kept when switching person
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState({ firstName: "", middleName: "", lastName: "", nickname: "", birthDate: "", birthPlace: "", deathDate: "", deathPlace: "", occupation: "", bio: "", currentLocation: "", marriageDate: "" });
   // photos that failed to load, so a broken account picture falls back to the uploaded one
   const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
@@ -111,13 +148,14 @@ export default function ProfilePanel({
   useEffect(() => {
     if (!node) return;
     const dateInput = (value: string | null | undefined) => value ? new Date(value).toISOString().slice(0, 10) : "";
-    setDraft({
+    setDraft((current) => ({
+      ...current,
       firstName: node.firstName ?? "", middleName: node.middleName ?? "", lastName: node.lastName ?? "",
       nickname: node.nickname ?? "", birthDate: dateInput(node.birthDate), birthPlace: node.birthPlace ?? "",
       deathDate: dateInput(node.deathDate), deathPlace: node.deathPlace ?? "", occupation: node.occupation ?? "", bio: node.bio ?? "",
-    });
+    }));
     setEditing(false); setActionError(null); setMenuOpen(false);
-  }, [node?.id]);
+  }, [node]);
 
   useEffect(() => {
     if (profile?.status !== "ready") return;
@@ -134,11 +172,18 @@ export default function ProfilePanel({
     if (!node) return;
     setSaving(true); setActionError(null);
     try {
+      const firstName = (draft.firstName ?? "").trim();
+      const middleName = (draft.middleName ?? "").trim();
+      const lastName = (draft.lastName ?? "").trim();
+      const displayName = [firstName, middleName, lastName].filter(Boolean).join(" ");
       const payload = {
-        firstName: draft.firstName.trim(), middleName: draft.middleName.trim(), lastName: draft.lastName.trim(),
-        nickname: draft.nickname.trim(), birthDate: draft.birthDate ? new Date(`${draft.birthDate}T00:00:00.000Z`).toISOString() : null,
-        birthPlace: draft.birthPlace.trim(), deathDate: draft.deathDate ? new Date(`${draft.deathDate}T00:00:00.000Z`).toISOString() : null,
-        deathPlace: draft.deathPlace.trim(), occupation: draft.occupation.trim(), bio: draft.bio.trim(),
+        firstName,
+        middleName,
+        lastName,
+        displayName,
+        nickname: (draft.nickname ?? "").trim(), birthDate: draft.birthDate ? new Date(`${draft.birthDate}T00:00:00.000Z`).toISOString() : null,
+        birthPlace: (draft.birthPlace ?? "").trim(), deathDate: draft.deathDate ? new Date(`${draft.deathDate}T00:00:00.000Z`).toISOString() : null,
+        deathPlace: (draft.deathPlace ?? "").trim(), occupation: (draft.occupation ?? "").trim(), bio: (draft.bio ?? "").trim(),
       };
       const response = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}`, {
         method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
@@ -147,7 +192,7 @@ export default function ProfilePanel({
       if (!response.ok) throw new Error(result?.message ?? "Could not save these details.");
       const profileResponse = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}/family-profile`, {
         method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentLocation: draft.currentLocation.trim(), marriageDate: draft.marriageDate ? new Date(`${draft.marriageDate}T00:00:00.000Z`).toISOString() : null }),
+        body: JSON.stringify({ currentLocation: (draft.currentLocation ?? "").trim(), marriageDate: draft.marriageDate ? new Date(`${draft.marriageDate}T00:00:00.000Z`).toISOString() : null }),
       });
       const profileResult = await profileResponse.json().catch(() => null);
       if (!profileResponse.ok && profileResponse.status !== 404) throw new Error(profileResult?.message ?? "Person details saved, but family profile details could not be saved.");
@@ -198,14 +243,14 @@ export default function ProfilePanel({
   useEffect(() => {
     if (!escapeEnabled) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || closingRef.current) return;
       // first Esc leaves the full-screen view, a second one closes the profile
       if (expanded) onToggleExpanded();
-      else onClose();
+      else requestClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [escapeEnabled, expanded, onClose, onToggleExpanded]);
+  }, [escapeEnabled, expanded, requestClose, onToggleExpanded]);
 
   const onTabKeyDown = (e: KeyboardEvent, index: number) => {
     const next = nextTabIndex(e.key, index, TABS.length);
@@ -224,16 +269,34 @@ export default function ProfilePanel({
 
   return (
     <>
+      <style>{`
+        @keyframes fs-profile-slide-out {
+          from { transform: translateX(0); opacity: 1; }
+          to { transform: translateX(100%); opacity: 0; }
+        }
+        @keyframes fs-profile-backdrop-out {
+          from { opacity: 1; }
+          to { opacity: 0; }
+        }
+      `}</style>
       {/* expanded, wide screens: dims the strip of tree that stays visible; a click there collapses */}
       {expanded && (
         <div
           aria-hidden
-          onClick={onToggleExpanded}
+          onClick={() => { if (!closingRef.current) onToggleExpanded(); }}
+          style={closing ? { animation: `fs-profile-backdrop-out ${CLOSE_DURATION}ms ease-in-out both` } : undefined}
           className="absolute inset-0 z-[2101] bg-black/45 backdrop-blur-[2px] max-md:hidden"
         />
       )}
     <aside
       ref={panelRef}
+      inert={closing}
+      style={closing ? { animation: `fs-profile-slide-out ${CLOSE_DURATION}ms cubic-bezier(0.4, 0, 0.2, 1) both` } : undefined}
+      onAnimationEnd={(e) => {
+        if (e.target === e.currentTarget && e.animationName === "fs-profile-slide-out") {
+          finishClose();
+        }
+      }}
       tabIndex={-1}
       role="dialog"
       aria-modal="false"
@@ -246,9 +309,14 @@ export default function ProfilePanel({
     >
       <button
         type="button"
-        onClick={onClose}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          requestClose();
+        }}
+        disabled={closing}
         aria-label="Close profile"
-        className={`absolute right-4 top-4 z-10 grid h-10 w-10 place-items-center rounded-full bg-black/35 text-[20px] leading-none backdrop-blur-sm transition-colors hover:bg-black/55 ${focusRing}`}
+        className={`absolute right-4 top-4 z-[100] pointer-events-auto cursor-pointer grid h-10 w-10 place-items-center rounded-full bg-black/35 text-[20px] leading-none backdrop-blur-sm transition-colors hover:bg-black/55 ${focusRing}`}
       >
         <span aria-hidden>×</span>
       </button>
@@ -352,21 +420,35 @@ export default function ProfilePanel({
 
       {/* actions: only what is wired up */}
       <div
-        className={`grid shrink-0 grid-cols-2 border-y border-white/10 ${
+        className={`grid shrink-0 grid-cols-4 border-y border-white/10 max-sm:grid-cols-2 ${
           expanded ? "md:col-start-2 md:row-start-1 md:border-t-0 md:pr-16" : ""
         }`}
       >
         <button
           type="button"
+          onClick={() => setActionError("Messaging is coming soon.")}
+          className={`futura-medium border-r border-white/10 py-3 text-[12px] transition-colors hover:bg-white/5 ${focusRing} focus-visible:-outline-offset-2`}
+        >
+          Message
+        </button>
+        <button
+          type="button"
+          onClick={() => setActionError("Calling is coming soon.")}
+          className={`futura-medium border-r border-white/10 py-3 text-[12px] transition-colors hover:bg-white/5 ${focusRing} focus-visible:-outline-offset-2`}
+        >
+          Call
+        </button>
+        <button
+          type="button"
           onClick={onAddRelative}
-          className={`futura-medium py-3.5 text-[14px] transition-colors hover:bg-white/5 ${focusRing} focus-visible:-outline-offset-2`}
+          className={`futura-medium py-3 text-[12px] transition-colors hover:bg-white/5 ${focusRing} focus-visible:-outline-offset-2`}
         >
           Add relative
         </button>
         <button
           type="button"
           onClick={onFocusInTree}
-          className={`futura-medium border-l border-white/10 py-3.5 text-[14px] transition-colors hover:bg-white/5 ${focusRing} focus-visible:-outline-offset-2`}
+          className={`futura-medium border-l border-white/10 py-3 text-[12px] transition-colors hover:bg-white/5 max-sm:border-l-0 ${focusRing} focus-visible:-outline-offset-2`}
         >
           Show in tree
         </button>
@@ -396,7 +478,7 @@ export default function ProfilePanel({
               tabIndex={active ? 0 : -1}
               onClick={() => setTab(t.id)}
               onKeyDown={(e) => onTabKeyDown(e, i)}
-              className={`futura-medium relative shrink-0 px-3 py-3.5 text-[14px] transition-colors ${focusRing} focus-visible:-outline-offset-2 ${
+              className={`futura-medium relative shrink-0 px-3 py-3 text-[12px] transition-colors ${focusRing} focus-visible:-outline-offset-2 ${
                 active ? "text-white" : "text-soft-ivory/60 hover:text-white"
               }`}
             >
@@ -424,12 +506,12 @@ export default function ProfilePanel({
             <form onSubmit={saveDetails} className="space-y-4">
               <h3 className="futura-medium text-lg">Edit person details</h3>
               <div className="grid grid-cols-2 gap-3">
-                {([ ["firstName", "First name"], ["middleName", "Middle name"], ["lastName", "Last name"], ["nickname", "Known as"], ["birthDate", "Date of birth"], ["birthPlace", "Place of birth"], ["deathDate", "Date of passing"], ["deathPlace", "Place of passing"], ["occupation", "Occupation"], ["currentLocation", "Current location"], ["marriageDate", "Marriage date"] ] as const).map(([key, label]) => (
+                {([ ["firstName", "First name *"], ["middleName", "Middle name (optional)"], ["lastName", "Last name (optional)"], ["nickname", "Known as"], ["birthDate", "Date of birth"], ["birthPlace", "Place of birth"], ["deathDate", "Date of passing"], ["deathPlace", "Place of passing"], ["occupation", "Occupation"], ["currentLocation", "Current location"], ["marriageDate", "Marriage date"] ] as const).map(([key, label]) => (
                   <label key={key} className="block text-xs text-soft-ivory/60">{label}<input value={draft[key]} type={key === "birthDate" || key === "deathDate" || key === "marriageDate" ? "date" : "text"} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]" /></label>
                 ))}
               </div>
               <label className="block text-xs text-soft-ivory/60">About<textarea value={draft.bio} onChange={(e) => setDraft((d) => ({ ...d, bio: e.target.value }))} rows={4} className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]" /></label>
-              <div className="flex justify-end gap-2"><button type="button" onClick={() => { setEditing(false); setActionError(null); }} className="rounded-full border border-white/20 px-4 py-2 text-sm">Cancel</button><button disabled={saving || !draft.firstName.trim() || !draft.lastName.trim()} className="rounded-full bg-[#7b294d] px-5 py-2 text-sm disabled:opacity-50">{saving ? "Saving…" : "Save changes"}</button></div>
+              <div className="flex justify-end gap-2"><button type="button" onClick={() => { setEditing(false); setActionError(null); }} className="rounded-full border border-white/20 px-4 py-2 text-sm">Cancel</button><button disabled={saving || !(draft.firstName ?? "").trim()} className="rounded-full bg-[#7b294d] px-5 py-2 text-sm disabled:opacity-50">{saving ? "Saving…" : "Save changes"}</button></div>
             </form>
           ) : <>
           {tab === "overview" && <OverviewTab {...ctx} />}

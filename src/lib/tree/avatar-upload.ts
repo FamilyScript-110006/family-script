@@ -1,4 +1,4 @@
-import { AVATAR_ACCEPT, AVATAR_MAX_BYTES } from "@/lib/storage/image-validation";
+import { AVATAR_MAX_BYTES } from "@/lib/storage/image-validation";
 
 export async function validatePhotoFile(file: File): Promise<string | null> {
   if (!file) return "Choose a photo to upload.";

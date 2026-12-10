@@ -106,11 +106,7 @@ const treeNodeFields = z.object({
     .min(1, "First name is required.")
     .max(100, "First name cannot exceed 100 characters."),
  
-  lastName: z
-    .string()
-    .trim()
-    .min(1, "Last name is required.")
-    .max(100, "Last name cannot exceed 100 characters."),
+  lastName: z.string().trim().max(100, "Last name cannot exceed 100 characters.").optional(),
  
   middleName: z.string().trim().max(100).optional(),
   maidenName: z.string().trim().max(100).optional(),

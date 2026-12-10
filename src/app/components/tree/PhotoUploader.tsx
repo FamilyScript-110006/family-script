@@ -22,10 +22,12 @@ const btn =
 export default function PhotoUploader({ treeId, value, onChange, onBusyChange }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const lastFileRef = useRef<File | null>(null);
-  // Always call the newest onChange, so a slow upload can't overwrite what was typed meanwhile.
+  const [lastFile, setLastFile] = useState<File | null>(null);
   const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
 
   const [status, setStatus] = useState<Status>("idle");
   const [percent, setPercent] = useState(0);
@@ -45,15 +47,8 @@ export default function PhotoUploader({ treeId, value, onChange, onBusyChange }:
   useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
 
   // the form was reset from outside (modal reopened)
-  useEffect(() => {
-    if (!value && status === "done") {
-      setStatus("idle");
-      setPreview(null);
-    }
-  }, [value, status]);
-
   const start = async (file: File) => {
-    lastFileRef.current = file;
+    setLastFile(file);
     setError(null);
 
     const problem = await validatePhotoFile(file);
@@ -149,8 +144,8 @@ export default function PhotoUploader({ treeId, value, onChange, onBusyChange }:
         {status === "error" && (
           <>
             <p role="alert" className="w-full text-center text-[13px] text-[#e58aa3]">{error}</p>
-            {lastFileRef.current && !error?.includes("isn\u2019t a JPG") && (
-              <button type="button" onClick={() => lastFileRef.current && void start(lastFileRef.current)} className={btn}>Retry</button>
+            {lastFile && !error?.includes("isn\u2019t a JPG") && (
+              <button type="button" onClick={() => void start(lastFile)} className={btn}>Retry</button>
             )}
             <button type="button" onClick={() => inputRef.current?.click()} className={btn}>Choose another</button>
           </>

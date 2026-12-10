@@ -23,8 +23,8 @@ const MIN_GAP = 2 * NODE_R + 16;
 /** how far past the outermost person a row may extend */
 const EDGE_PAD = 200;
 /** vertical wobble while dragging: damping factor and max pixels */
-const WOBBLE_DAMP = 0.2;
-const WOBBLE_MAX = 12;
+const WOBBLE_DAMP = 0.1;
+const WOBBLE_MAX = 4;
 const SNAP_MS = 150;
 const PUSH_MS = 120;
 const RESET_MS = 250;
@@ -74,6 +74,7 @@ type NodeView = {
 
 export type EngineHandlers = {
   onSelect?: (id: string | null) => void;
+  onAddPerson?: (connectedId: string) => void;
   onHover?: (id: string | null, x: number, y: number) => void;
   /** Called after a drag, a load-time fix-up or a reset with { [personId]: offsetX }. */
   onOffsetsChange?: (offsets: Record<string, number>) => void;
@@ -93,6 +94,7 @@ export class TreeEngine {
   private edgeLabels = new Map<string, Text>();
   private gutter = new Container();
   private views = new Map<string, NodeView>();
+  private addHandles = new Map<string, { box: Container; line: Graphics }>();
   private gutterLabels = new Map<number, Text>();
   private visible: Set<string> | null = null;
   private selected: string | null = null;
@@ -113,7 +115,36 @@ export class TreeEngine {
     private savedOffsets?: Record<string, number>,
   ) {}
 
+  /** Changes whenever someone is added/removed or a relationship changes. */
+  private layoutSignature() {
+    const ids = this.model.people.map((p) => p.id).sort().join(",");
+    const rel = this.model.edges.map((e) => `${e.kind}:${e.from}>${e.to}`).sort().join(",");
+    const str = `${ids}|${rel}`;
+    let h = 5381;
+    for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+    return String(h);
+  }
+
+  /**
+   * Saved drag offsets belong to the layout they were made on. If the family structure has
+   * changed since (or we have never seen this layout before) they would be applied on top of a
+   * different layout and open up gaps, so they are dropped.
+   */
+  private offsetsStillValid() {
+    try {
+      const key = `tree-layout-sig:${this.model.meId ?? ""}`;
+      const sig = this.layoutSignature();
+      const prev = window.localStorage.getItem(key);
+      window.localStorage.setItem(key, sig);
+      return prev === sig;
+    } catch {
+      return true; // storage unavailable: keep the old behaviour
+    }
+  }
+
   async init() {
+    // work on our own copy so moving nodes never edits the caller's model
+    this.model = { ...this.model, people: this.model.people.map((p) => ({ ...p })) };
     await this.app.init({
       resizeTo: this.host,
       backgroundAlpha: 0,
@@ -141,6 +172,12 @@ export class TreeEngine {
 
     this.buildGutter();
     this.model.people.forEach((p) => this.createNode(p));
+    this.model.people.forEach((p) => this.createAddHandle(p));
+    this.drawAddHandles();
+    if (!this.offsetsStillValid() && this.savedOffsets && Object.keys(this.savedOffsets).length) {
+      this.savedOffsets = undefined;
+      this.handlers.onOffsetsChange?.({});
+    }
     this.applySavedOffsets();
     this.drawEdges();
 
@@ -268,15 +305,15 @@ export class TreeEngine {
     name.y = NODE_R + 8;
     box.addChild(name);
 
-    if (p.years) {
-      const years = new Text({
-        text: p.years,
-        style: { fontFamily: FONT, fontSize: 10, fill: COLORS.years, align: "center" },
+    if (p.isMe) {
+      const you = new Text({
+        text: "YOU",
+        style: { fontFamily: FONT, fontSize: 9, fill: 0xe7c98f, align: "center", letterSpacing: 1 },
         resolution: 2,
       });
-      years.anchor.set(0.5, 0);
-      years.y = NODE_R + 25;
-      box.addChild(years);
+      you.anchor.set(0.5, 0);
+      you.y = NODE_R + 25;
+      box.addChild(you);
     }
 
     box.on("pointerover", (e) => {
@@ -318,6 +355,61 @@ export class TreeEngine {
     const view: NodeView = { person: p, box, ring, baseX: p.x, homeY: p.y, tx: p.x };
     this.views.set(p.id, view);
     this.paintRing(view);
+  }
+
+  private createAddHandle(p: Person) {
+    const line = new Graphics();
+    this.world.addChild(line);
+
+    const box = new Container();
+    box.eventMode = "static";
+    box.cursor = "pointer";
+    box.hitArea = new Circle(0, 0, 12);
+
+    const ring = new Graphics()
+      .circle(0, 0, 10)
+      .stroke({ color: COLORS.ringLiving, width: 1, alpha: 0.55 });
+    box.addChild(ring);
+
+    const plus = new Text({
+      text: "+",
+      style: { fontFamily: FONT, fontSize: 12, fill: 0xd0c4c8, align: "center", alpha: 0.72 },
+      resolution: 2,
+    });
+    plus.anchor.set(0.5);
+    box.addChild(plus);
+
+    box.on("pointerover", () => {
+      ring.clear().circle(0, 0, 11).fill({ color: 0x7b294d, alpha: 0.55 }).stroke({ color: COLORS.ringLiving, width: 1.25, alpha: 0.75 });
+      this.app.canvas.style.cursor = "pointer";
+    });
+    box.on("pointerout", () => {
+      ring.clear().circle(0, 0, 10).stroke({ color: COLORS.ringLiving, width: 1, alpha: 0.55 });
+      this.app.canvas.style.cursor = "grab";
+    });
+    box.on("pointerdown", (event) => {
+      event.stopPropagation();
+      this.handlers.onAddPerson?.(p.id);
+    });
+
+    this.world.addChild(box);
+    this.addHandles.set(p.id, { box, line });
+  }
+
+  private drawAddHandles() {
+    for (const [personId, handle] of this.addHandles) {
+      const view = this.views.get(personId);
+      if (!view) continue;
+      handle.box.x = view.box.x;
+      handle.box.y = view.box.y + NODE_R + 42;
+      handle.box.visible = this.isShown(personId);
+      handle.line.clear();
+      if (!handle.box.visible) continue;
+      handle.line
+        .moveTo(view.box.x, view.box.y + NODE_R)
+        .lineTo(handle.box.x, handle.box.y - 10)
+        .stroke({ color: COLORS.ringLiving, width: 1, alpha: 0.45 });
+    }
   }
 
   private paintRing(v: NodeView) {
@@ -471,7 +563,7 @@ export class TreeEngine {
     const w = this.world.toLocal({ x: gx, y: gy });
     const v = this.views.get(d.id)!;
 
-    // vertical: only a damped wobble around the row
+    // vertical: only a small, damped wobble around the row
     const wobble = clamp((w.y + d.dy - v.homeY) * WOBBLE_DAMP, -WOBBLE_MAX, WOBBLE_MAX);
     v.box.y = v.homeY + wobble;
 
@@ -568,8 +660,6 @@ export class TreeEngine {
     this.dotted.clear();
     const R = NODE_R;
 
-    const labelsUsed = new Set<string>();
-
     for (const e of this.model.edges) {
       if (!this.isShown(e.from) || !this.isShown(e.to)) continue;
       const a = this.views.get(e.from)?.person;
@@ -577,21 +667,98 @@ export class TreeEngine {
       if (!a || !b) continue;
 
       if (e.kind === "partner") this.dottedLine(a, b);
-      else if (e.kind === "other") {
-        this.dottedLine(a, b);
-        if (e.label) {
-          labelsUsed.add(e.id);
-          this.placeEdgeLabel(e, a, b);
-        }
-      } else this.curve(e, a, b, R);
+      else if (e.kind === "other") this.dottedLine(a, b);
+      else if (e.kind !== "blood") this.curve(e, a, b, R);
     }
 
-    for (const [id, t] of this.edgeLabels) t.visible = labelsUsed.has(id);
+    this.drawMergedBloodBranches(R);
 
+    for (const [, t] of this.edgeLabels) t.visible = false;
+
+    this.drawAddHandles();
     this.solid.stroke({ color: COLORS.blood, width: 1.5, alpha: 0.65 });
     this.dotted.stroke({ color: COLORS.partner, width: 1.3, alpha: 0.6 });
     // drawEdges runs whenever a person moves (drag, tween, reset), so the minimap follows too
     this.notifyView();
+  }
+
+  private drawMergedBloodBranches(R: number) {
+    const parentsByChild = new Map<string, Person[]>();
+
+    for (const edge of this.model.edges) {
+      if (edge.kind !== "blood") continue;
+      if (!this.isShown(edge.from) || !this.isShown(edge.to)) continue;
+      const parent = this.views.get(edge.from)?.person;
+      const child = this.views.get(edge.to)?.person;
+      if (!parent || !child) continue;
+      const parents = parentsByChild.get(child.id) ?? [];
+      if (!parents.some((person) => person.id === parent.id)) parents.push(parent);
+      parentsByChild.set(child.id, parents);
+    }
+
+    const groups = new Map<string, { parents: Person[]; children: Person[] }>();
+    for (const [childId, parents] of parentsByChild) {
+      const child = this.views.get(childId)?.person;
+      if (!child) continue;
+      const key = parents.map((parent) => parent.id).sort().join("|");
+      const group = groups.get(key) ?? { parents, children: [] };
+      if (!group.children.some((person) => person.id === child.id)) group.children.push(child);
+      groups.set(key, group);
+    }
+
+    /** the row a person belongs to; bus lines use this so they never move while a node wobbles */
+    const home = (p: Person) => this.views.get(p.id)?.homeY ?? p.y;
+
+    for (const { parents, children } of groups.values()) {
+      children.sort((a, b) => a.x - b.x);
+      parents.sort((a, b) => a.x - b.x);
+
+      if (parents.length === 1 && children.length === 1) {
+        const parent = parents[0];
+        const child = children[0];
+        this.curve({ id: "", from: parent.id, to: child.id, kind: "blood", label: "Parent" }, parent, child, R);
+        continue;
+      }
+
+      const parentXs = parents.map((parent) => parent.x);
+      const childXs = children.map((child) => child.x);
+      const parentBottom = Math.max(...parents.map((p) => home(p) + R));
+      const childTop = Math.min(...children.map((c) => home(c) - R));
+      const mergeX = parents.length === 1
+        ? parents[0].x
+        : parentXs.reduce((sum, x) => sum + x, 0) / parentXs.length;
+      const mergeY = parentBottom + 26;
+      const splitY = childTop - 28;
+
+      // stems start/end at the node's live position, so they stay attached while it moves
+      for (const parent of parents) {
+        this.solid.moveTo(parent.x, parent.y + R);
+        this.solid.lineTo(parent.x, mergeY);
+      }
+
+      if (parents.length > 1) {
+        this.solid.moveTo(parentXs[0], mergeY);
+        this.solid.lineTo(parentXs[parentXs.length - 1], mergeY);
+      }
+
+      this.solid.moveTo(mergeX, mergeY);
+      this.solid.lineTo(mergeX, splitY);
+
+      // the bar must reach both the vertical coming down from the parents (mergeX)
+      // and every child, otherwise a child that is off to one side is left unconnected
+      const splitXs = [mergeX, ...childXs];
+      const splitMin = Math.min(...splitXs);
+      const splitMax = Math.max(...splitXs);
+      if (splitMax - splitMin > 0.5) {
+        this.solid.moveTo(splitMin, splitY);
+        this.solid.lineTo(splitMax, splitY);
+      }
+
+      for (const child of children) {
+        this.solid.moveTo(child.x, splitY);
+        this.solid.lineTo(child.x, child.y - R);
+      }
+    }
   }
 
   private curve(e: Edge, a: Person, b: Person, R: number) {
@@ -612,17 +779,32 @@ export class TreeEngine {
 
   private placeEdgeLabel(e: Edge, a: Person, b: Person) {
     let t = this.edgeLabels.get(e.id);
+    const text = e.label ?? "";
+
     if (!t) {
       t = new Text({
-        text: e.label!,
-        style: { fontFamily: FONT, fontSize: 11, fontStyle: "italic", fill: COLORS.partner, align: "center" },
+        text,
+        style: { fontFamily: FONT, fontSize: 10, fill: 0xcbbbc1, align: "center" },
         resolution: 2,
       });
       t.anchor.set(0.5, 1);
       this.labelLayer.addChild(t);
       this.edgeLabels.set(e.id, t);
+    } else {
+      t.text = text;
     }
-    t.position.set((a.x + b.x) / 2, (a.y + b.y) / 2 - 4);
+    const horizontal = e.kind === "sibling" || Math.abs(a.y - b.y) < 1;
+    if (horizontal) {
+      t.position.set((a.x + b.x) / 2, (a.y + b.y) / 2 - 8);
+      t.rotation = 0;
+    } else {
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      t.position.set(mx - 9, my - 7);
+      t.rotation = Math.atan2(dy, dx) * 0.18;
+    }
   }
 
   private dottedLine(a: Person, b: Person) {

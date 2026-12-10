@@ -81,7 +81,7 @@ export default function LoadingScreen() {
 
       <div ref={logoRef} className="relative">
         <img
-          src="/assets/homepage/FS_logo.png"
+          src="/favicon/web-app-manifest-192x192.png"
           alt="Family Script"
           className="h-[150px] w-[150px] object-contain brightness-0 invert md:h-[190px] md:w-[190px]"
         />

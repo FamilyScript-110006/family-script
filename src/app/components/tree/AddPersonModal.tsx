@@ -4,9 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   DEFAULT_SUB_OPTION,
-  OTHER_LABEL_MAX,
-  OTHER_LINK_ENABLED,
   RELATIONS,
+  buildRelationshipPayload,
   getRelation,
   relationNoun,
   type Relation,
@@ -188,10 +187,11 @@ export default function AddPersonModal({
   const [step, setStep] = useState<1 | 2>(1);
   const [tab, setTab] = useState<"new" | "existing">("new");
   const [connectedId, setConnectedId] = useState<string | null>(defaultConnectedId);
-  const [relation, setRelation] = useState<Relation | null>("child");
-  const [subOption, setSubOption] = useState<string | null>(DEFAULT_SUB_OPTION.child ?? null);
+  const [relation, setRelation] = useState<Relation | null>("parent");
+  const [subOption, setSubOption] = useState<string | null>(DEFAULT_SUB_OPTION.parent ?? null);
   const [connect, setConnect] = useState(true); // false after "Skip for now" in step 1
-  const [otherLabel, setOtherLabel] = useState("");
+  const [existingNodeId, setExistingNodeId] = useState<string | null>(null);
+  const [existingError, setExistingError] = useState<string | null>(null);
 
   const [form, setForm] = useState<PersonForm>(emptyForm);
   const [errors, setErrors] = useState<FormErrors>({});
@@ -206,10 +206,11 @@ export default function AddPersonModal({
     setStep(1);
     setTab("new");
     setConnectedId(defaultConnectedId);
-    setRelation("child");
-    setSubOption(DEFAULT_SUB_OPTION.child ?? null);
+    setRelation("parent");
+    setSubOption(DEFAULT_SUB_OPTION.parent ?? null);
     setConnect(true);
-    setOtherLabel("");
+    setExistingNodeId(null);
+    setExistingError(null);
     setForm(emptyForm);
     setErrors({});
     setError(null);
@@ -232,20 +233,13 @@ export default function AddPersonModal({
     setSubOption(DEFAULT_SUB_OPTION[r] ?? null);
   };
 
-  const label = otherLabel.trim();
-  const canContinue = !!connectedId && !!relation && (relation !== "other" || !!label);
+  const canContinue = !!connectedId && !!relation;
   const partial = !!progress.current.nodeId;
   const willConnect = connect && !!relation && !!connectedId;
-  const otherReady = relation === "other" && OTHER_LINK_ENABLED;
-  const indirect = willConnect && def && !def.direct && !otherReady;
 
   const note = !willConnect
     ? "They'll be added to unplaced people. Drag them onto a branch whenever you're ready."
-    : indirect
-      ? relation === "other"
-        ? "This kind of link can't be saved yet, so they'll be added to unplaced people for now."
-        : `A ${noun} link goes through someone in between, so they'll be added to unplaced people for now.`
-      : null;
+    : null;
 
   const submit = async (skipConnection = false) => {
     const found = validatePerson(form);
@@ -258,7 +252,6 @@ export default function AddPersonModal({
             relation: relation!,
             subOption,
             connectedId: connectedId!,
-            ...(relation === "other" ? { label } : {}),
           }
         : null;
 
@@ -280,6 +273,34 @@ export default function AddPersonModal({
   };
 
   // After a partial failure "Keep as unplaced" just finishes with what exists.
+  const connectExistingNode = async () => {
+    if (!existingNodeId || !relation || !connectedId) return;
+    setSubmitting(true);
+    setExistingError(null);
+    try {
+      const payload = buildRelationshipPayload({
+        relation,
+        subOption,
+        connectedId,
+        newId: existingNodeId,
+      });
+      if (!payload) throw new Error("That relationship cannot be added directly.");
+      const response = await fetch(`/api/trees/${encodeURIComponent(treeId)}/relationships`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.message ?? "Could not connect this person.");
+      onCreated(existingNodeId);
+    } catch (error) {
+      setExistingError(error instanceof Error ? error.message : "Could not connect this person.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const onSkip = () => (partial ? onCreated(progress.current.nodeId!) : submit(true));
 
   return (
@@ -339,9 +360,42 @@ export default function AddPersonModal({
         </div>
 
         {tab === "existing" ? (
-          <div className="py-20 text-center text-soft-ivory/60">
-            {/* Slice 6 */}
-            Search for people already on Family Script is coming next.
+          <div className="py-10">
+            <p className="text-[12px] uppercase tracking-[0.18em] text-soft-ivory/55">Existing person</p>
+            <h2 id="add-person-title" className="mb-6 mt-3 text-[38px] leading-tight">
+              Connect someone already in this tree.
+            </h2>
+            <div className="grid max-h-[420px] grid-cols-2 gap-3 overflow-y-auto pr-1 max-sm:grid-cols-1">
+              {nodes
+                .filter((node) => node.id !== connectedId)
+                .map((node) => {
+                  const name = node.displayName?.trim() || [node.firstName, node.lastName].filter(Boolean).join(" ");
+                  return (
+                    <button
+                      key={node.id}
+                      type="button"
+                      onClick={() => setExistingNodeId(node.id)}
+                      className={`flex items-center gap-3 rounded-xl border p-4 text-left text-[15px] transition-colors ${
+                        existingNodeId === node.id
+                          ? "border-[#b4506f] bg-[#4a1230]/60 text-white"
+                          : "border-white/12 bg-white/[0.03] text-soft-ivory/85 hover:bg-white/[0.07]"
+                      }`}
+                    >
+                      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-[#5a1b3a] text-sm">
+                        {name.charAt(0).toUpperCase()}
+                      </span>
+                      <span>{name}</span>
+                    </button>
+                  );
+                })}
+            </div>
+            {existingError && <p role="alert" className="mt-4 text-[14px] text-[#f0a3b8]">{existingError}</p>}
+            <div className="mt-8 flex justify-end gap-3 border-t border-white/10 pt-6">
+              <button type="button" onClick={onClose} className="rounded-full border border-white/20 px-6 py-3 text-[16px]">Cancel</button>
+              <button type="button" disabled={!existingNodeId || submitting} onClick={connectExistingNode} className="rounded-full bg-[#4a1230] px-7 py-3.5 text-[16px] text-white disabled:opacity-40">
+                {submitting ? "Connecting…" : "Connect person"}
+              </button>
+            </div>
           </div>
         ) : step === 2 ? (
           <>
@@ -377,7 +431,7 @@ export default function AddPersonModal({
             </div>
 
             {/* relation tiles */}
-            <div role="radiogroup" aria-label="Relation" className="mt-6 grid grid-cols-5 gap-3">
+            <div role="radiogroup" aria-label="Relation" className="mt-6 grid grid-cols-3 gap-3">
               {RELATIONS.map((r) => {
                 const active = relation === r.id;
                 return (
@@ -407,47 +461,21 @@ export default function AddPersonModal({
 
             {/* preview */}
             <div className="mt-6 grid h-[110px] place-items-center rounded-xl border border-white/10 bg-white/[0.02] px-6 text-center text-[17px]" aria-live="polite">
-              {relation === "other" ? (
-                <span>
-                  {label
-                    ? `${who} will be ${connectedFirst}\u2019s ${label}.`
-                    : `${who} will be connected to ${connectedFirst}.`}
-                </span>
-              ) : (
-                <span>
-                  {who} will be {connectedFirst}&rsquo;s {noun}.
-                </span>
-              )}
+              <span>
+                {who} will be {connectedFirst}&rsquo;s {noun}.
+              </span>
             </div>
 
             {/* sub-options, animated open/close */}
             <div
               className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                def?.subOptions || relation === "other"
+                def?.subOptions
                   ? "grid-rows-[1fr] opacity-100"
                   : "grid-rows-[0fr] opacity-0"
               }`}
-              aria-hidden={!def?.subOptions && relation !== "other"}
+              aria-hidden={!def?.subOptions}
             >
               <div className="overflow-hidden">
-                {relation === "other" && (
-                  <div className="pt-4">
-                    <label htmlFor="ap-other" className="mb-2 block text-[14px] text-soft-ivory/85">
-                      Describe the relation
-                    </label>
-                    <input
-                      id="ap-other"
-                      value={otherLabel}
-                      maxLength={OTHER_LABEL_MAX}
-                      onChange={(e) => setOtherLabel(e.target.value)}
-                      placeholder="e.g. godfather, family friend"
-                      className="futura-medium w-full rounded-xl border border-white/12 bg-white/[0.05] px-4 py-3.5 text-[16px] text-soft-ivory outline-none placeholder:text-soft-ivory/35 focus:border-[#b4506f]"
-                    />
-                    <p className="mt-2 text-right text-[12px] text-soft-ivory/45">
-                      {otherLabel.length}/{OTHER_LABEL_MAX}
-                    </p>
-                  </div>
-                )}
                 <div className="flex flex-wrap gap-2 pt-4" role="radiogroup" aria-label="Type of connection">
                   {def?.subOptions?.map((s) => (
                     <button

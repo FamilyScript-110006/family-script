@@ -82,7 +82,7 @@ export default function AddPersonDetails({
         <div className="space-y-5">
           <div>
             <label htmlFor="ap-name" className={label}>
-              Full name *
+              First name *
             </label>
             <input
               id="ap-name"
@@ -90,7 +90,7 @@ export default function AddPersonDetails({
               value={form.fullName}
               onChange={(e) => set("fullName", e.target.value)}
               onBlur={() => setNameTouched(true)}
-              placeholder="Asha Mehra Khanna"
+              placeholder="Asha"
               aria-invalid={!!errors.fullName}
               className={input}
             />
@@ -100,7 +100,7 @@ export default function AddPersonDetails({
           {showLastName && (
             <div>
               <label htmlFor="ap-last" className={label}>
-                Last name *
+                Last name (optional)
               </label>
               <input
                 id="ap-last"

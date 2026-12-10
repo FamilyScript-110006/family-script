@@ -204,7 +204,7 @@ export default function Hero() {
 
         <div ref={logoRef} className="mb-1">
           <img
-            src="/assets/homepage/FS_logo.png"
+            src="/favicon/web-app-manifest-192x192.png"
             alt="Family Script"
             className="
               h-[130px]

@@ -384,7 +384,7 @@ model TreeNode {
   // Identity
   firstName   String  @db.VarChar(100)
   middleName  String? @db.VarChar(100)
-  lastName    String  @db.VarChar(100)
+  lastName    String? @db.VarChar(100)
   maidenName  String? @db.VarChar(100)
   displayName String? @db.VarChar(255)
   nickname    String? @db.VarChar(100)

@@ -251,6 +251,13 @@ export default function Navbar() {
     };
   }, [menuOpen]);
 
+  if (
+    pathname.startsWith("/candidate-dashboard") ||
+    pathname.startsWith("/tree")
+  ) {
+    return null;
+  }
+
   return (
     <header className="absolute left-0 top-0 z-[999] w-full">
       <nav
@@ -298,7 +305,7 @@ export default function Navbar() {
             </span>
           ) : (
             <img
-              src="/assets/homepage/FS_logo.png"
+              src="/favicon/web-app-manifest-192x192.png"
               alt="Family Script"
               className="
                 h-[78px]

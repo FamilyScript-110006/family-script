@@ -3,6 +3,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 /* ============================================================
    DATA
@@ -161,7 +162,15 @@ function FooterColumn({
 ============================================================ */
 
 export default function Footer() {
+  const pathname = usePathname();
   const currentYear = new Date().getFullYear();
+
+  if (
+    pathname.startsWith("/candidate-dashboard") ||
+    pathname.startsWith("/tree")
+  ) {
+    return null;
+  }
 
   return (
     <footer

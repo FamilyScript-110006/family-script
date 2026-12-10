@@ -19,6 +19,7 @@ export type PersonForm = {
   deathYear: string;
   bloodGroup: string; // "" = not known
   conditions: string[];
+  avatarUrl: string;
 };
 
 export const emptyForm: PersonForm = {
@@ -35,6 +36,7 @@ export const emptyForm: PersonForm = {
   deathYear: "",
   bloodGroup: "",
   conditions: [],
+  avatarUrl: "",
 };
 
 export type ConnectionPlan = {
@@ -65,8 +67,7 @@ export function validatePerson(form: PersonForm): FormErrors {
   const errors: FormErrors = {};
   const { firstName, lastName, single } = splitName(form);
 
-  if (!firstName) errors.fullName = "Please enter a name.";
-  else if (single && !lastName) errors.lastName = "Add a last name too.";
+  if (!firstName) errors.fullName = "Please enter a first name.";
 
   if (form.yearOnly) {
     if (form.birthYear && !validYear(form.birthYear)) errors.birth = "Enter a four-digit year.";
@@ -115,6 +116,7 @@ export async function createPerson(
     if (form.birthPlace.trim()) body.birthPlace = form.birthPlace.trim();
     if (form.occupation.trim()) body.occupation = form.occupation.trim();
     if (form.bloodGroup) body.bloodGroup = form.bloodGroup;
+    if (form.avatarUrl) body.avatarUrl = form.avatarUrl;
 
     if (form.yearOnly && form.birthYear) body.birthDate = jan1(form.birthYear);
     else if (!form.yearOnly && form.birthDate) body.birthDate = new Date(form.birthDate).toISOString();

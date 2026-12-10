@@ -59,7 +59,15 @@ function writeOffsets(treeId: string, userId: string, offsets: Record<string, nu
 const glass =
   "rounded-full border border-white/10 bg-[#1b0b14]/80 backdrop-blur-md text-soft-ivory futura-medium";
 
-export default function TreeView({ treeId, userId }: { treeId: string; userId: string }) {
+export default function TreeView({
+  treeId,
+  userId,
+  addPersonOnMount = false,
+}: {
+  treeId: string;
+  userId: string;
+  addPersonOnMount?: boolean;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<TreeEngine | null>(null);
   const minimapRef = useRef<MinimapHandle>(null);
@@ -73,8 +81,16 @@ export default function TreeView({ treeId, userId }: { treeId: string; userId: s
   const [profileExpanded, setProfileExpanded] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [addPersonOpen, setAddPersonOpen] = useState(false);
+  const [addPersonConnectedId, setAddPersonConnectedId] = useState<string | null>(null);
 
   const pendingFocusRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (addPersonOnMount) {
+      setAddPersonOpen(true);
+      window.history.replaceState(null, "", "/tree");
+    }
+  }, [addPersonOnMount]);
 
   // Selection comes from the canvas (and from closing the panel). Once nobody is selected the
   // profile is gone, so the next one opens in the compact layout again.
@@ -118,6 +134,10 @@ export default function TreeView({ treeId, userId }: { treeId: string; userId: s
         model,
         {
           onSelect: handleSelect,
+          onAddPerson: (connectedId) => {
+            setAddPersonConnectedId(connectedId);
+            setAddPersonOpen(true);
+          },
           onHover: (id, x, y) => setHovered(id ? { id, x, y } : null),
           onOffsetsChange: (offsets) => writeOffsets(treeId, userId, offsets),
           onViewChange: (snapshot) => minimapRef.current?.update(snapshot),
@@ -167,7 +187,7 @@ export default function TreeView({ treeId, userId }: { treeId: string; userId: s
 
   return (
     <div
-      className="fixed inset-0 z-[2000] overflow-hidden text-soft-ivory"
+      className="absolute inset-0 z-[900] h-full w-full overflow-hidden text-soft-ivory"
       style={
         {
           background:
@@ -204,13 +224,17 @@ export default function TreeView({ treeId, userId }: { treeId: string; userId: s
 
       <AddPersonModal
         open={addPersonOpen}
-        onClose={() => setAddPersonOpen(false)}
+        onClose={() => {
+          setAddPersonOpen(false);
+          setAddPersonConnectedId(null);
+        }}
         treeId={treeId}
         nodes={data?.nodes ?? []}
-        defaultConnectedId={selectedId ?? model?.people.find((p) => p.isMe)?.id ?? null}
+        defaultConnectedId={addPersonConnectedId ?? selectedId ?? model?.people.find((p) => p.isMe)?.id ?? null}
         onCreated={async (nodeId) => {
           pendingFocusRef.current = nodeId;
           setAddPersonOpen(false);
+          setAddPersonConnectedId(null);
           try {
             await load();
           } catch (e) {
@@ -276,7 +300,10 @@ export default function TreeView({ treeId, userId }: { treeId: string; userId: s
           profile={profileState}
           onRetryProfile={retryProfile}
           onClose={closeProfile}
-          onAddRelative={() => setAddPersonOpen(true)}
+          onAddRelative={() => {
+            setAddPersonConnectedId(selectedId);
+            setAddPersonOpen(true);
+          }}
           onFocusInTree={() => engineRef.current?.focusNode(selected.id)}
           escapeEnabled={!addPersonOpen}
           expanded={expanded}

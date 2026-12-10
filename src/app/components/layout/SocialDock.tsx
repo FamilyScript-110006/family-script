@@ -95,6 +95,13 @@ export default function SocialDock() {
     };
   }, [open]);
 
+  if (
+    pathname.startsWith("/candidate-dashboard") ||
+    pathname.startsWith("/tree")
+  ) {
+    return null;
+  }
+
   return (
     <>
       {/* ================= DESKTOP / TABLET ================= */}

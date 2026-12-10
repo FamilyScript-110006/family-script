@@ -1,7 +1,6 @@
-import { headers } from "next/headers";
 import { NextRequest } from "next/server";
 
-import { auth } from "@/config/auth";
+import { getSession } from "@/lib/auth/session";
 import { prisma } from "@/config/database";
 import { handleApiError } from "@/lib/api-error";
 import { errorResponse, successResponse } from "@/lib/api-response";
@@ -27,7 +26,7 @@ const UPLOAD_LIMIT = { limit: 20, windowSeconds: 60 };
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ treeId: string }> }) {
   try {
-    const session = await auth.api.getSession({ headers: await headers() });
+    const session = await getSession();
     if (!session) {
       return Response.json({ success: false, message: "Unauthorized" }, { status: 401 });
     }

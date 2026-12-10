@@ -19,7 +19,13 @@ export default function ScrollToTop() {
     return () => window.removeEventListener("scroll", onScroll);
   }, [pathname]);
 
-  if (pathname === "/") return null;
+  if (
+    pathname === "/" ||
+    pathname.startsWith("/candidate-dashboard") ||
+    pathname.startsWith("/tree")
+  ) {
+    return null;
+  }
 
   return (
     <button

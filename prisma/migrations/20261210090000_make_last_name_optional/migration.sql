@@ -1,0 +1,2 @@
+ALTER TABLE "tree_nodes"
+ALTER COLUMN "lastName" DROP NOT NULL;
