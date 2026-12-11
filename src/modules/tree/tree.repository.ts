@@ -36,6 +36,42 @@ export class TreeRepository {
     });
   }
 
+  async findUserById(id: string) {
+    return this.db.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, name: true },
+    });
+  }
+
+  async findUserByEmail(email: string) {
+    return this.db.user.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
+      select: { id: true, email: true },
+    });
+  }
+
+  async findLayoutOffsets(treeId: string, userId: string) {
+    const preference = await this.db.treeLayoutPreference.findUnique({
+      where: { treeId_userId: { treeId, userId } },
+      select: { offsets: true },
+    });
+
+    return preference?.offsets ?? null;
+  }
+
+  async upsertLayoutOffsets(
+    treeId: string,
+    userId: string,
+    offsets: Prisma.InputJsonValue,
+  ) {
+    return this.db.treeLayoutPreference.upsert({
+      where: { treeId_userId: { treeId, userId } },
+      create: { treeId, userId, offsets },
+      update: { offsets },
+      select: { offsets: true },
+    });
+  }
+
   /**
    * Find tree by slug
    */
@@ -414,26 +450,98 @@ export class TreeRepository {
     invitedById: string,
     data: {
       email: string;
+      invitedUserId: string | null;
       role: Prisma.InvitationCreateInput["role"];
       token: string;
       expiresAt: Date;
     }
   ): Promise<Invitation> {
+    const { invitedUserId, ...invitationData } = data;
+
     return this.db.invitation.create({
       data: {
-        ...data,
+        ...invitationData,
+        invitedUser: invitedUserId ? { connect: { id: invitedUserId } } : undefined,
         tree: { connect: { id: treeId } },
         invitedBy: { connect: { id: invitedById } },
       },
     });
   }
  
+  async findPendingInvitation(
+    treeId: string,
+    email: string,
+    invitedUserId: string | null,
+    now: Date,
+  ) {
+    return this.db.invitation.findFirst({
+      where: {
+        treeId,
+        status: InvitationStatus.PENDING,
+        expiresAt: { gt: now },
+        OR: [
+          { email: { equals: email, mode: "insensitive" } },
+          ...(invitedUserId ? [{ invitedUserId }] : []),
+        ],
+      },
+      select: { id: true },
+    });
+  }
+
   async findInvitationByToken(token: string): Promise<Invitation | null> {
     return this.db.invitation.findUnique({
       where: { token },
     });
   }
  
+  async findInvitationById(treeId: string, invitationId: string): Promise<Invitation | null> {
+    return this.db.invitation.findFirst({
+      where: { id: invitationId, treeId },
+    });
+  }
+
+  async acceptInvitationTransaction(input: {
+    invitationId: string;
+    treeId: string;
+    userId: string;
+    email: string;
+    role: TreeMemberRole;
+    now: Date;
+  }): Promise<TreeMember | null> {
+    return this.db.$transaction(async (tx) => {
+      const claimed = await tx.invitation.updateMany({
+        where: {
+          id: input.invitationId,
+          treeId: input.treeId,
+          status: InvitationStatus.PENDING,
+          expiresAt: { gt: input.now },
+          OR: [
+            { invitedUserId: input.userId },
+            {
+              invitedUserId: null,
+              email: { equals: input.email, mode: "insensitive" },
+            },
+          ],
+        },
+        data: {
+          status: InvitationStatus.ACCEPTED,
+          acceptedAt: input.now,
+          invitedUserId: input.userId,
+        },
+      });
+
+      if (claimed.count !== 1) return null;
+
+      return tx.treeMember.create({
+        data: {
+          treeId: input.treeId,
+          userId: input.userId,
+          role: input.role,
+        },
+      });
+    });
+  }
+
   async updateInvitationStatus(
     invitationId: string,
     data: Prisma.InvitationUpdateInput

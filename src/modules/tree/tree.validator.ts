@@ -69,6 +69,10 @@ export const treeIdSchema = z.object({
   treeId: z.cuid(),
 });
 
+export const updateTreeLayoutSchema = z
+  .record(z.string().min(1).max(128), z.number().finite())
+  .refine((offsets) => Object.keys(offsets).length <= 5000, "Too many layout offsets.");
+
 /**
  * Pagination Query
  */
@@ -269,18 +273,30 @@ export type UpdateTribeProfileSchema = z.infer<typeof updateTribeProfileSchema>;
  * Invite Contributor
  */
 export const inviteContributorSchema = z.object({
-  email: z.string().trim().email(),
-  role: z.nativeEnum(TreeMemberRole).optional(),
-  message: z.string().trim().max(500).optional(),
-});
+  email: z.email().trim().optional(),
+  invitedUserId: z.cuid().optional(),
+  role: z
+    .nativeEnum(TreeMemberRole)
+    .refine((role) => role !== TreeMemberRole.OWNER, "You cannot invite someone as the tree owner.")
+    .optional(),
+})
+  .strict()
+  .refine(
+    ({ email, invitedUserId }) => Boolean(email) !== Boolean(invitedUserId),
+    "Provide either an email address or an existing FamilyScript user.",
+  );
  
 /**
  * Accept Invitation — token comes from the URL, not the body
  */
 export const invitationTokenSchema = z.object({
-  token: z.string().min(1),
+  token: z.uuid(),
 });
  
+export const invitationIdSchema = z.object({
+  invitationId: z.cuid(),
+});
+
 /**
  * Update Contributor Role
  */

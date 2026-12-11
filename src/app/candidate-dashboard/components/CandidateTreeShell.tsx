@@ -21,7 +21,7 @@ export default function CandidateTreeShell({
       <CandidateTopNavbar name={name} image={image} />
       <main
         className={`relative mt-[64px] h-[calc(100vh-64px)] overflow-hidden transition-[margin-left] duration-300 max-sm:ml-[72px] ${
-          collapsed ? "ml-[82px]" : "ml-[248px] max-lg:ml-[82px]"
+          collapsed ? "ml-[72px]" : "ml-[248px] max-lg:ml-[72px]"
         }`}
       >
         {children}

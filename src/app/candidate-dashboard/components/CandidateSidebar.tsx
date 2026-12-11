@@ -29,26 +29,37 @@ export default function CandidateSidebar() {
       onMouseEnter={() => setCollapsed(false)}
       onMouseLeave={() => setCollapsed(true)}
       className={`fixed inset-y-0 left-0 z-[1000] flex flex-col bg-[#4a1023] text-white transition-[width] duration-300 max-sm:w-[72px] ${
-        collapsed ? "w-[82px]" : "w-[248px] max-lg:w-[82px]"
+        collapsed ? "w-[72px]" : "w-[248px] max-lg:w-[72px]"
       }`}
     >
       <Link
         href="/candidate-dashboard"
         aria-label="Candidate dashboard home"
-        className="flex h-[88px] items-center px-6 max-lg:justify-center max-lg:px-0 max-sm:h-20"
+        className={`flex h-[88px] items-center justify-start max-sm:h-20 ${
+          collapsed ? "pl-6 pr-2" : "px-6"
+        } max-lg:pl-6 max-lg:pr-2`}
       >
-        <span className="flex size-[44px] items-center justify-center overflow-hidden rounded-full border border-white/80 bg-[#f7f4ed]">
+        <span
+          className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/80 bg-[#f7f4ed] transition-[width,height] duration-300 ${
+            collapsed ? "size-9" : "size-[44px] max-lg:size-9"
+          }`}
+        >
           <Image
             src="/favicon/web-app-manifest-192x192.png"
             alt="Family Script"
             width={44}
             height={44}
-            className="size-full object-cover"
+            className="size-full shrink-0 object-cover"
           />
         </span>
       </Link>
 
-      <nav className="mt-1 flex flex-col gap-1 px-2.5 max-lg:px-2" aria-label="Candidate dashboard">
+      <nav
+        className={`mt-1 flex flex-col gap-1 pl-2.5 max-lg:pr-0 ${
+          collapsed ? "pr-0" : "pr-2.5"
+        }`}
+        aria-label="Candidate dashboard"
+      >
         {navigation.map(({ label, href, icon: Icon }) => {
           const active =
             (label === "Home" && pathname === "/candidate-dashboard") ||
@@ -60,7 +71,9 @@ export default function CandidateSidebar() {
               href={href}
               aria-label={label}
               aria-current={active ? "page" : undefined}
-              className={`flex h-[52px] items-center gap-4 rounded-lg px-3 text-[13px] uppercase tracking-[0.22em] transition-colors max-lg:justify-center max-lg:px-0 max-sm:h-12 ${
+              className={`flex h-[52px] items-center justify-start gap-4 rounded-lg text-[13px] uppercase tracking-[0.22em] transition-colors max-lg:pr-0 max-sm:h-12 ${
+                collapsed ? "pl-3 pr-0" : "px-3"
+              } ${
                 active
                   ? "bg-[#6d2940] text-white"
                   : "text-white/85 hover:bg-white/8 hover:text-white"

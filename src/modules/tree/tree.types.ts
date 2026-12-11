@@ -144,11 +144,9 @@ export interface UpdateTribeProfileInput {
 }
 
 export interface InviteContributorInput {
-  /** Optional when invitedUserId is set (the server resolves it). */
   email?: string;
   invitedUserId?: string;
   role?: TreeMemberRole;
-  message?: string;
 }
  
 export interface UpdateContributorRoleInput {

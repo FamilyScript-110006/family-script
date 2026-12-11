@@ -51,6 +51,7 @@ const COLORS = {
   ringLiving: 0xc98aa6,
   ringDeceased: 0x693b4d,
   ringMe: 0xcba356,
+  ringGlow: 0x5a1b3a,
   disc: 0x282027,
   silhouette: 0xd6c4c9,
   blood: 0xb5a0aa,
@@ -420,11 +421,19 @@ export class TreeEngine {
         ? COLORS.ringDeceased
         : COLORS.ringLiving;
     v.ring.clear();
-    v.ring.circle(0, 0, NODE_R).stroke({ color, width: selected ? 3 : 2, alpha: selected ? 1 : 0.85 });
+    v.ring
+      .circle(0, 0, NODE_R + 3)
+      .stroke({ color: COLORS.ringGlow, width: selected ? 12 : 9, alpha: selected ? 0.18 : 0.12 });
+    v.ring
+      .circle(0, 0, NODE_R + 2)
+      .stroke({ color: COLORS.ringGlow, width: selected ? 6 : 4, alpha: selected ? 0.2 : 0.14 });
+    v.ring
+      .circle(0, 0, NODE_R)
+      .stroke({ color, width: selected ? 1.5 : 1, alpha: selected ? 0.9 : 0.6 });
     if (selected || v.person.isMe) {
       v.ring
         .circle(0, 0, NODE_R + 5)
-        .stroke({ color, width: 1, alpha: selected ? 0.5 : 0.25 });
+        .stroke({ color, width: 0.75, alpha: selected ? 0.4 : 0.2 });
     }
   }
 
@@ -706,7 +715,7 @@ export class TreeEngine {
       groups.set(key, group);
     }
 
-    /** the row a person belongs to; bus lines use this so they never move while a node wobbles */
+    /** Use the resting row for branch curves so they do not wobble while a node moves. */
     const home = (p: Person) => this.views.get(p.id)?.homeY ?? p.y;
 
     for (const { parents, children } of groups.values()) {
@@ -721,7 +730,6 @@ export class TreeEngine {
       }
 
       const parentXs = parents.map((parent) => parent.x);
-      const childXs = children.map((child) => child.x);
       const parentBottom = Math.max(...parents.map((p) => home(p) + R));
       const childTop = Math.min(...children.map((c) => home(c) - R));
       const mergeX = parents.length === 1
@@ -730,35 +738,33 @@ export class TreeEngine {
       const mergeY = parentBottom + 26;
       const splitY = childTop - 28;
 
-      // stems start/end at the node's live position, so they stay attached while it moves
       for (const parent of parents) {
-        this.solid.moveTo(parent.x, parent.y + R);
-        this.solid.lineTo(parent.x, mergeY);
+        this.curvePath(parent.x, parent.y + R, mergeX, mergeY);
       }
 
-      if (parents.length > 1) {
-        this.solid.moveTo(parentXs[0], mergeY);
-        this.solid.lineTo(parentXs[parentXs.length - 1], mergeY);
-      }
-
-      this.solid.moveTo(mergeX, mergeY);
-      this.solid.lineTo(mergeX, splitY);
-
-      // the bar must reach both the vertical coming down from the parents (mergeX)
-      // and every child, otherwise a child that is off to one side is left unconnected
-      const splitXs = [mergeX, ...childXs];
-      const splitMin = Math.min(...splitXs);
-      const splitMax = Math.max(...splitXs);
-      if (splitMax - splitMin > 0.5) {
-        this.solid.moveTo(splitMin, splitY);
-        this.solid.lineTo(splitMax, splitY);
-      }
+      this.curvePath(mergeX, mergeY, mergeX, splitY);
 
       for (const child of children) {
-        this.solid.moveTo(child.x, splitY);
-        this.solid.lineTo(child.x, child.y - R);
+        this.curvePath(mergeX, splitY, child.x, child.y - R);
       }
     }
+  }
+
+  private curvePath(x1: number, y1: number, x2: number, y2: number) {
+    const middleY = (y1 + y2) / 2;
+    const height = y2 - y1;
+    if (Math.abs(x2 - x1) < 1) {
+      const bendX = x1 + Math.min(18, Math.abs(height) * 0.08);
+      this.solid
+        .moveTo(x1, y1)
+        .bezierCurveTo(x1, y1 + height / 3, bendX, middleY - height / 6, bendX, middleY)
+        .bezierCurveTo(bendX, middleY + height / 6, x2, y2 - height / 3, x2, y2);
+      return;
+    }
+
+    this.solid
+      .moveTo(x1, y1)
+      .bezierCurveTo(x1, middleY, x2, middleY, x2, y2);
   }
 
   private curve(e: Edge, a: Person, b: Person, R: number) {
@@ -768,13 +774,12 @@ export class TreeEngine {
     const y1 = top.y + R;
     const x2 = bottom.x;
     const y2 = bottom.y - R;
-    const my = (y1 + y2) / 2;
     if (e.kind === "sibling" || Math.abs(a.y - b.y) < 1) {
       // same row: gentle arc above
       this.solid.moveTo(a.x, a.y - R).quadraticCurveTo((a.x + b.x) / 2, a.y - R - 40, b.x, b.y - R);
       return;
     }
-    this.solid.moveTo(x1, y1).bezierCurveTo(x1, my, x2, my, x2, y2);
+    this.curvePath(x1, y1, x2, y2);
   }
 
   private placeEdgeLabel(e: Edge, a: Person, b: Person) {

@@ -44,7 +44,18 @@ export async function POST(
       data
     );
 
-    return successResponse(invitation, "Invitation sent successfully.", 201);
+    return successResponse(
+      {
+        id: invitation.id,
+        email: invitation.email,
+        invitedUserId: invitation.invitedUserId,
+        role: invitation.role,
+        status: invitation.status,
+        expiresAt: invitation.expiresAt,
+      },
+      "Invitation email sent successfully.",
+      201,
+    );
   } catch (error) {
     return handleApiError(error);
   }

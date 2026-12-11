@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "dev:testing": "dotenv -e .env.testing -- next dev",
+    "dev:testing": "dotenv run -f .env.testing -- next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"

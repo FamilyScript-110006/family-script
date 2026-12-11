@@ -31,7 +31,7 @@ async function getJson<T>(url: string): Promise<T> {
 
 const offsetsKey = (treeId: string, userId: string) => `fs-tree-offsets:${treeId}:${userId}`;
 
-function readOffsets(treeId: string, userId: string): Record<string, number> | undefined {
+function readLegacyOffsets(treeId: string, userId: string): Record<string, number> | undefined {
   try {
     const raw = localStorage.getItem(offsetsKey(treeId, userId));
     if (!raw) return undefined;
@@ -47,12 +47,47 @@ function readOffsets(treeId: string, userId: string): Record<string, number> | u
   }
 }
 
-function writeOffsets(treeId: string, userId: string, offsets: Record<string, number>) {
+function removeLegacyOffsets(treeId: string, userId: string) {
   try {
-    if (Object.keys(offsets).length === 0) localStorage.removeItem(offsetsKey(treeId, userId));
-    else localStorage.setItem(offsetsKey(treeId, userId), JSON.stringify(offsets));
+    localStorage.removeItem(offsetsKey(treeId, userId));
   } catch {
-    /* storage unavailable: skip saving */
+    // The database remains the source of truth if browser storage is unavailable.
+  }
+}
+
+async function saveTreeOffsets(treeId: string, offsets: Record<string, number>) {
+  const response = await fetch(`/api/trees/${encodeURIComponent(treeId)}/layout`, {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(offsets),
+  });
+  const json = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(json?.message ?? "Could not save your tree layout.");
+}
+
+async function loadTreeOffsets(treeId: string, userId: string) {
+  const legacyOffsets = readLegacyOffsets(treeId, userId);
+
+  try {
+    const preference = await getJson<{ offsets: Record<string, number>; exists: boolean }>(
+      `/api/trees/${encodeURIComponent(treeId)}/layout`,
+    );
+    if (preference.exists || !legacyOffsets) {
+      removeLegacyOffsets(treeId, userId);
+      return { offsets: preference.offsets, error: "" };
+    }
+
+    await saveTreeOffsets(treeId, legacyOffsets);
+    removeLegacyOffsets(treeId, userId);
+    return { offsets: legacyOffsets, error: "" };
+  } catch (error) {
+    return {
+      offsets: legacyOffsets ?? {},
+      error: `Could not sync saved node positions with the database: ${
+        error instanceof Error ? error.message : "Unknown error"
+      }`,
+    };
   }
 }
 
@@ -70,10 +105,12 @@ export default function TreeView({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<TreeEngine | null>(null);
+  const layoutSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const minimapRef = useRef<MinimapHandle>(null);
 
   const [data, setData] = useState<{ nodes: ApiNode[]; rels: ApiRelationship[] } | null>(null);
   const [error, setError] = useState("");
+  const [layoutError, setLayoutError] = useState("");
   const [filter, setFilter] = useState<TreeFilter>("everyone");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hovered, setHovered] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -122,33 +159,61 @@ export default function TreeView({
 
   // mount / unmount the Pixi canvas
   useEffect(() => {
-    if (!model || !hostRef.current) return;
+    const host = hostRef.current;
+    if (!model || !host) return;
     let cancelled = false;
     let engine: TreeEngine | null = null;
 
-    (async () => {
-      const { TreeEngine } = await import("@/lib/tree/engine"); // client-only
-      if (cancelled || !hostRef.current) return;
-      engine = new TreeEngine(
-        hostRef.current,
-        model,
-        {
-          onSelect: handleSelect,
-          onAddPerson: (connectedId) => {
-            setAddPersonConnectedId(connectedId);
-            setAddPersonOpen(true);
+    void (async () => {
+      try {
+        const [{ TreeEngine }, layout] = await Promise.all([
+          import("@/lib/tree/engine"),
+          loadTreeOffsets(treeId, userId),
+        ]);
+        if (cancelled) return;
+        setLayoutError(layout.error);
+
+        engine = new TreeEngine(
+          host,
+          model,
+          {
+            onSelect: handleSelect,
+            onAddPerson: (connectedId) => {
+              setAddPersonConnectedId(connectedId);
+              setAddPersonOpen(true);
+            },
+            onHover: (id, x, y) => setHovered(id ? { id, x, y } : null),
+            onOffsetsChange: (offsets) => {
+              layoutSaveQueueRef.current = layoutSaveQueueRef.current.then(async () => {
+                try {
+                  await saveTreeOffsets(treeId, offsets);
+                  removeLegacyOffsets(treeId, userId);
+                  if (!cancelled) setLayoutError("");
+                } catch (error) {
+                  if (!cancelled) {
+                    setLayoutError(
+                      `Could not save node positions: ${
+                        error instanceof Error ? error.message : "Unknown error"
+                      }`,
+                    );
+                  }
+                }
+              });
+            },
+            onViewChange: (snapshot) => minimapRef.current?.update(snapshot),
           },
-          onHover: (id, x, y) => setHovered(id ? { id, x, y } : null),
-          onOffsetsChange: (offsets) => writeOffsets(treeId, userId, offsets),
-          onViewChange: (snapshot) => minimapRef.current?.update(snapshot),
-        },
-        readOffsets(treeId, userId),
-      );
-      engineRef.current = engine;
-      await engine.init();
-      if (pendingFocusRef.current) {
-        engine.focusNode(pendingFocusRef.current); // newly added person
-        pendingFocusRef.current = null;
+          layout.offsets,
+        );
+        engineRef.current = engine;
+        await engine.init();
+        if (pendingFocusRef.current) {
+          engine.focusNode(pendingFocusRef.current);
+          pendingFocusRef.current = null;
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setError(error instanceof Error ? error.message : "Could not render your tree.");
+        }
       }
     })();
 
@@ -197,6 +262,14 @@ export default function TreeView({
       }
     >
       <div ref={hostRef} className="absolute inset-0" />
+      {layoutError && (
+        <div
+          role="alert"
+          className="absolute bottom-20 left-6 z-[20] max-w-[28rem] rounded-xl border border-red-300/20 bg-[#1b0a13]/95 px-4 py-3 text-xs text-soft-ivory shadow-lg"
+        >
+          {layoutError}
+        </div>
+      )}
       {hovered && !selectedId && (() => {
         const p = model?.people.find((person) => person.id === hovered.id);
         const n = data?.nodes.find((node) => node.id === hovered.id);

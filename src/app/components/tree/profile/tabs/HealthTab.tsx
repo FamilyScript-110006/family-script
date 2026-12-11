@@ -1,13 +1,20 @@
-import { ProfileError, sectionTitle, type TabContext } from "./shared";
+import { ProfileEditButton, ProfileError, sectionTitle, type TabContext } from "./shared";
 
-export default function HealthTab({ node, profile, onRetryProfile }: TabContext) {
+export default function HealthTab({ node, profile, onRetryProfile, onEdit }: TabContext) {
   const p = profile?.status === "ready" ? profile.profile : null;
   const blood = node?.bloodGroup || p?.bloodGroup || null;
   const conditions = p?.hereditaryDisorders ?? [];
   const loading = profile?.status === "loading";
+  const canEdit = !!node && profile?.status === "ready";
 
   return (
     <div>
+      {node && (
+        <div className="mb-5 flex justify-end">
+          <ProfileEditButton label="Edit health" onClick={onEdit} disabled={!canEdit} />
+        </div>
+      )}
+
       {profile?.status === "error" && (
         <div className="mb-5">
           <ProfileError message={profile.message} onRetry={onRetryProfile} />

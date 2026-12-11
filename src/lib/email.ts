@@ -1,5 +1,6 @@
 
 import { google } from "googleapis";
+import { randomUUID } from "node:crypto";
 
 import { env } from "@/config/env";
 
@@ -7,6 +8,53 @@ type PasswordResetEmailInput = {
   email: string;
   resetUrl: string;
 };
+
+type TreeInvitationEmailInput = {
+  email: string;
+  inviterName: string;
+  treeName: string;
+  role: string;
+  invitationUrl: string;
+  expiresAt: Date;
+};
+
+type AlternativeEmailInput = {
+  email: string;
+  subject: string;
+  text: string;
+  html: string;
+  configurationErrorMessage?: string;
+};
+
+export class EmailConfigurationError extends Error {
+  constructor(
+    message = "Email delivery is unavailable: configure the Gmail email environment variables.",
+  ) {
+    super(message);
+    this.name = "EmailConfigurationError";
+  }
+}
+
+function getGmailConfig(
+  errorMessage = "Email delivery is unavailable: configure the Gmail email environment variables.",
+) {
+  const {
+    GMAIL_CLIENT_ID: clientId,
+    GMAIL_CLIENT_SECRET: clientSecret,
+    GMAIL_REFRESH_TOKEN: refreshToken,
+    GMAIL_SENDER: sender,
+  } = env;
+
+  if (!clientId || !clientSecret || !refreshToken || !sender) {
+    throw new EmailConfigurationError(errorMessage);
+  }
+
+  return { clientId, clientSecret, refreshToken, sender };
+}
+
+export function assertEmailDeliveryConfigured(errorMessage?: string) {
+  getGmailConfig(errorMessage);
+}
 
 function encodeHeader(value: string) {
   return `=?UTF-8?B?${Buffer.from(value).toString("base64")}?=`;
@@ -19,6 +67,34 @@ function escapeHtml(value: string) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function buildRawEmail(input: AlternativeEmailInput) {
+  const { sender } = getGmailConfig(input.configurationErrorMessage);
+  const boundary = `family-script-${randomUUID()}`;
+  const message = [
+    `From: ${sender}`,
+    `To: ${input.email}`,
+    `Subject: ${encodeHeader(input.subject)}`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    "Content-Type: text/plain; charset=UTF-8",
+    "",
+    input.text,
+    `--${boundary}`,
+    "Content-Type: text/html; charset=UTF-8",
+    "",
+    input.html,
+    `--${boundary}--`,
+  ].join("\r\n");
+
+  return Buffer.from(message)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 function buildRawMessage(input: PasswordResetEmailInput) {
@@ -215,52 +291,25 @@ function buildRawMessage(input: PasswordResetEmailInput) {
 </html>
   `;
 
-  const message = [
-    `From: ${env.GMAIL_SENDER}`,
-    `To: ${input.email}`,
-    `Subject: ${encodeHeader("Reset your FamilyScript password")}`,
-    "MIME-Version: 1.0",
-    'Content-Type: multipart/alternative; boundary="reset-boundary"',
-    "",
-    "--reset-boundary",
-    "Content-Type: text/plain; charset=UTF-8",
-    "",
+  return buildRawEmail({
+    email: input.email,
+    subject: "Reset your FamilyScript password",
     text,
-    "--reset-boundary",
-    "Content-Type: text/html; charset=UTF-8",
-    "",
     html,
-    "--reset-boundary--",
-  ].join("\r\n");
-
-  return Buffer.from(message)
-    .toString("base64")
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+    configurationErrorMessage:
+      "Password reset email is unavailable: configure the Gmail email environment variables.",
+  });
 }
 
-export async function sendPasswordResetEmail(
-  input: PasswordResetEmailInput
-) {
-  if (
-    !env.GMAIL_CLIENT_ID ||
-    !env.GMAIL_CLIENT_SECRET ||
-    !env.GMAIL_REFRESH_TOKEN ||
-    !env.GMAIL_SENDER
-  ) {
-    throw new Error(
-      "Password reset email is unavailable: configure the Gmail email environment variables."
-    );
-  }
-
+async function sendRawEmail(raw: string, configurationErrorMessage?: string) {
+  const { clientId, clientSecret, refreshToken } = getGmailConfig(configurationErrorMessage);
   const oauth2 = new google.auth.OAuth2(
-    env.GMAIL_CLIENT_ID,
-    env.GMAIL_CLIENT_SECRET
+    clientId,
+    clientSecret,
   );
 
   oauth2.setCredentials({
-    refresh_token: env.GMAIL_REFRESH_TOKEN,
+    refresh_token: refreshToken,
   });
 
   await google.gmail({
@@ -269,7 +318,70 @@ export async function sendPasswordResetEmail(
   }).users.messages.send({
     userId: "me",
     requestBody: {
-      raw: buildRawMessage(input),
+      raw,
     },
   });
+}
+
+export async function sendPasswordResetEmail(input: PasswordResetEmailInput) {
+  const configurationErrorMessage =
+    "Password reset email is unavailable: configure the Gmail email environment variables.";
+  await sendRawEmail(buildRawMessage(input), configurationErrorMessage);
+}
+
+function buildTreeInvitationMessage(input: TreeInvitationEmailInput) {
+  const role = input.role.toLowerCase();
+  const expiry = input.expiresAt.toLocaleDateString("en-US", {
+    dateStyle: "long",
+    timeZone: "UTC",
+  });
+  const safeInviterName = escapeHtml(input.inviterName);
+  const safeTreeName = escapeHtml(input.treeName);
+  const safeRole = escapeHtml(role);
+  const safeInvitationUrl = escapeHtml(input.invitationUrl);
+
+  const text = [
+    `${input.inviterName} invited you to join a FamilyScript tree`,
+    "",
+    `${input.inviterName} invited you to collaborate on "${input.treeName}" as a ${role}.`,
+    "Sign in to FamilyScript to review and accept this invitation.",
+    "",
+    input.invitationUrl,
+    "",
+    `This invitation expires on ${expiry}.`,
+    "If you do not recognize this invitation, you can ignore this email.",
+  ].join("\n");
+
+  const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>
+<body style="margin:0;padding:32px 16px;background:#F7F4ED;font-family:Arial,Helvetica,sans-serif;color:#30271F;">
+  <main style="max-width:560px;margin:0 auto;padding:36px 32px;background:#FFFEFA;border:1px solid #DED3BC;">
+    <p style="margin:0 0 12px;color:#8F2548;font-size:12px;letter-spacing:2px;text-transform:uppercase;">FamilyScript invitation</p>
+    <h1 style="margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:400;">You’re invited to collaborate</h1>
+    <p style="font-size:16px;line-height:1.6;"><strong>${safeInviterName}</strong> invited you to join <strong>${safeTreeName}</strong> as a ${safeRole}.</p>
+    <p style="font-size:14px;line-height:1.6;">Sign in to review and accept the invitation. Accepting grants access to this tree; it does not merge or copy tree data.</p>
+    <p style="margin:28px 0;">
+      <a href="${safeInvitationUrl}" style="display:inline-block;padding:13px 22px;background:#6F1738;color:#fff;text-decoration:none;">Review invitation</a>
+    </p>
+    <p style="font-size:12px;line-height:1.6;color:#73695E;">This invitation expires on ${escapeHtml(expiry)}. If you don’t recognize it, you can ignore this email.</p>
+  </main>
+</body>
+</html>`;
+
+  return { text, html };
+}
+
+export async function sendTreeInvitationEmail(input: TreeInvitationEmailInput) {
+  const { text, html } = buildTreeInvitationMessage(input);
+
+  await sendRawEmail(
+    buildRawEmail({
+      email: input.email,
+      subject: `${input.inviterName} invited you to a FamilyScript tree`,
+      text,
+      html,
+    }),
+  );
 }

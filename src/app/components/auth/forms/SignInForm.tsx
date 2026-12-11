@@ -48,7 +48,13 @@ function SocialIcon({ provider }: { provider: SocialProvider }) {
   return null;
 }
 
-export default function SignInForm({ reason }: { reason?: string }) {
+export default function SignInForm({
+  reason,
+  callbackURL = "/candidate-dashboard",
+}: {
+  reason?: string;
+  callbackURL?: string;
+}) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -99,7 +105,7 @@ export default function SignInForm({ reason }: { reason?: string }) {
       const result = await authClient.signIn.email({
         email: email.trim(),
         password,
-        callbackURL: "/candidate-dashboard",
+        callbackURL,
       });
 
       if (result.error) {
@@ -178,7 +184,7 @@ export default function SignInForm({ reason }: { reason?: string }) {
 
     const result = await authClient.signIn.social({
       provider,
-      callbackURL: "/candidate-dashboard",
+      callbackURL,
     });
 
     if (result.error) {

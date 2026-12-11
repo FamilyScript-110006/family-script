@@ -78,12 +78,13 @@ username String?    @unique
   // ===== TREE DOMAIN =====
   // Ownership, membership, node links, authored graph edges, and invitations all
   // point back to the tree domain from the user record.
-  ownedTrees           Tree[]         @relation("TreeOwner")
-  treeMembers          TreeMember[]
-  linkedNodes          TreeNode[]
-  createdRelationships Relationship[] @relation("RelationshipCreator")
-  invitesSentAsCreator Invitation[]   @relation("InvitationSender")
-  invitationsReceived  Invitation[]   @relation("InvitationReceiver")
+  ownedTrees            Tree[]                    @relation("TreeOwner")
+  treeMembers           TreeMember[]
+  treeLayoutPreferences TreeLayoutPreference[]
+  linkedNodes           TreeNode[]
+  createdRelationships  Relationship[]            @relation("RelationshipCreator")
+  invitesSentAsCreator  Invitation[]              @relation("InvitationSender")
+  invitationsReceived   Invitation[]              @relation("InvitationReceiver")
 
   // ===== STORY DOMAIN =====
   stories Story[]
@@ -314,13 +315,14 @@ model Tree {
   owner   User   @relation("TreeOwner", fields: [ownerId], references: [id], onDelete: Restrict)
 
   // Relations
-  members       TreeMember[]
-  nodes         TreeNode[]
-  relationships Relationship[]
-  stories       Story[]
-  conversations Conversation[]
-  meetings      Meeting[]
-  invitations   Invitation[]
+  members           TreeMember[]
+  layoutPreferences TreeLayoutPreference[]
+  nodes             TreeNode[]
+  relationships     Relationship[]
+  stories           Story[]
+  conversations     Conversation[]
+  meetings          Meeting[]
+  invitations       Invitation[]
 
   // Audit
   createdAt DateTime  @default(now())
@@ -360,6 +362,21 @@ model TreeMember {
   @@index([userId])
   @@index([role])
   @@map("tree_members")
+}
+
+model TreeLayoutPreference {
+  treeId String
+  tree   Tree   @relation(fields: [treeId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  offsets   Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([treeId, userId])
+  @@map("tree_layout_preferences")
 }
 
 // =====================================================

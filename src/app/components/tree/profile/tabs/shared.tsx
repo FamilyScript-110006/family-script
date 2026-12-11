@@ -10,10 +10,86 @@ export type TabContext = {
   rels: ApiRelationship[];
   profile: ProfileState | null;
   onRetryProfile: () => void;
+  onEdit: () => void;
+  onSaveOverviewField: (field: OverviewField, value: string) => Promise<void>;
 };
+
+export type OverviewField =
+  | "fullName"
+  | "nickname"
+  | "maidenName"
+  | "currentLocation"
+  | "birthDate"
+  | "birthPlace"
+  | "deathDate"
+  | "deathPlace"
+  | "marriageDate"
+  | "nativePlace"
+  | "occupation"
+  | "bio";
 
 export const sectionTitle =
   "futura-medium text-[12px] uppercase tracking-[0.22em] text-soft-ivory/55";
+
+function PencilIcon({ className }: { className: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z" />
+    </svg>
+  );
+}
+
+export function ProfileEditButton({
+  label,
+  onClick,
+  disabled = false,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="futura-medium inline-flex items-center gap-2 rounded-full border border-white/20 px-4 py-2 text-[13px] transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+    >
+      <PencilIcon className="size-3.5" />
+      {label}
+    </button>
+  );
+}
+
+export function ProfileIconButton({
+  label,
+  onClick,
+}: {
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="grid size-7 shrink-0 place-items-center rounded-full text-soft-ivory/45 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#d98aa8]"
+    >
+      <PencilIcon className="size-3.5" />
+    </button>
+  );
+}
 
 export function ProfileError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (

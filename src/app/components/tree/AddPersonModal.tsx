@@ -21,6 +21,7 @@ import {
 import type { ApiNode } from "@/lib/tree/types";
 
 import AddPersonDetails from "./AddPersonDetails";
+import ShareTreeInvitationPanel from "./ShareTreeInvitationPanel";
 
 export type ConnectionChoice = {
   connectedId: string;
@@ -305,7 +306,7 @@ export default function AddPersonModal({
 
   return (
     <div
-      className="fixed inset-0 z-[2200] grid place-items-center bg-black/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[2200] grid place-items-center bg-black/60 p-4 pt-24 backdrop-blur-sm"
       onMouseDown={(e) => e.target === e.currentTarget && !submitting && onClose()}
     >
       <div
@@ -315,7 +316,7 @@ export default function AddPersonModal({
         aria-labelledby="add-person-title"
         tabIndex={-1}
         onKeyDown={(e) => e.key === "Escape" && !submitting && onClose()}
-        className="futura-medium fs-scroll relative max-h-[92vh] w-full max-w-[950px] overflow-y-auto rounded-[28px] border border-white/10 bg-[#1b0b14]/95 p-10 text-soft-ivory outline-none"
+        className="futura-medium fs-scroll relative max-h-[calc(100dvh_-_7rem)] w-full max-w-[850px] overflow-y-auto rounded-[28px] border border-white/10 bg-[#1b0b14]/95 p-8 text-soft-ivory outline-none"
       >
         {/* progress */}
         <div className="mb-8 flex gap-2" aria-label={`Step ${step} of 2`}>
@@ -361,10 +362,15 @@ export default function AddPersonModal({
 
         {tab === "existing" ? (
           <div className="py-10">
-            <p className="text-[12px] uppercase tracking-[0.18em] text-soft-ivory/55">Existing person</p>
+            <p className="text-[12px] uppercase tracking-[0.18em] text-soft-ivory/55">Already on Family Script</p>
             <h2 id="add-person-title" className="mb-6 mt-3 text-[38px] leading-tight">
-              Connect someone already in this tree.
+              Connect or invite someone.
             </h2>
+            <ShareTreeInvitationPanel treeId={treeId} />
+            <p className="text-[12px] uppercase tracking-[0.18em] text-soft-ivory/55">In this tree</p>
+            <h3 className="mb-6 mt-3 text-[24px] leading-tight">
+              Connect someone already in this tree.
+            </h3>
             <div className="grid max-h-[420px] grid-cols-2 gap-3 overflow-y-auto pr-1 max-sm:grid-cols-1">
               {nodes
                 .filter((node) => node.id !== connectedId)

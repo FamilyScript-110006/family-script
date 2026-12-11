@@ -21,7 +21,7 @@ export default function CandidateDashboardShell({
       <CandidateTopNavbar name={name} image={image} />
       <div
         className={`min-h-screen pt-[64px] transition-[padding-left] duration-300 max-sm:pl-[72px] ${
-          collapsed ? "pl-[82px]" : "pl-[248px] max-lg:pl-[82px]"
+          collapsed ? "pl-[72px]" : "pl-[248px] max-lg:pl-[72px]"
         }`}
       >
         {children}

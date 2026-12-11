@@ -187,6 +187,41 @@ export class InvitationAlreadyProcessedError extends Error {
   }
 }
 
+export class InvitationAlreadyPendingError extends Error {
+  constructor() {
+    super("A pending invitation already exists for this person on this tree.");
+    this.name = "InvitationAlreadyPendingError";
+  }
+}
+
+export class InvitationRecipientMismatchError extends Error {
+  constructor() {
+    super("This invitation was sent to a different FamilyScript account.");
+    this.name = "InvitationRecipientMismatchError";
+  }
+}
+
+export class CannotInviteSelfError extends Error {
+  constructor() {
+    super("You cannot invite yourself to your own tree.");
+    this.name = "CannotInviteSelfError";
+  }
+}
+
+export class InvalidInvitationInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidInvitationInputError";
+  }
+}
+
+export class InvitationEmailDeliveryError extends Error {
+  constructor(readonly invitationId: string) {
+    super("The invitation was created, but its email could not be delivered.");
+    this.name = "InvitationEmailDeliveryError";
+  }
+}
+
 export class ContributorNotFoundError extends Error {
   constructor() {
     super("Contributor not found on this tree.");

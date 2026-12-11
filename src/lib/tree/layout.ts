@@ -439,7 +439,6 @@ export function visibleIds(model: TreeModel, filter: TreeFilter): Set<string> | 
     for (const id of [...s]) (model.spousesOf.get(id) ?? []).forEach((x) => s.add(x));
     return s;
   };
-  const genderOf = (id: string) => model.people.find((p) => p.id === id)?.gender;
 
   switch (filter) {
     case "mine":
@@ -448,28 +447,17 @@ export function visibleIds(model: TreeModel, filter: TreeFilter): Set<string> | 
       return withSpouses(new Set([me, ...descendants(model, me)]));
     case "mother":
     case "father": {
-      const want = filter === "mother"
-        ? ["FEMALE", "F"]
-        : ["MALE", "M"];
-
-      const parent = (model.parentsOf.get(me) ?? []).find(
-        (p) =>
-          want.includes(
-            String(genderOf(p) ?? "").trim().toUpperCase()
-          )
-      );
-
+      const parent = filter === "mother" ? model.motherId : model.fatherId;
+      const otherParent = filter === "mother" ? model.fatherId : model.motherId;
       if (!parent) return new Set([me]);
 
       const out = new Set<string>([me, parent]);
 
-      // Include the parent's ancestors.
       const familyAncestors = new Set<string>([
         parent,
         ...ancestors(model, parent),
       ]);
 
-      // Include ancestors and their descendants.
       for (const id of familyAncestors) {
         out.add(id);
 
@@ -478,40 +466,28 @@ export function visibleIds(model: TreeModel, filter: TreeFilter): Set<string> | 
         }
       }
 
-      // Include relatives connected through sibling links.
       let changed = true;
-
       while (changed) {
         changed = false;
 
-        for (const edge of model.edges) {
-          if (edge.kind !== "sibling") continue;
-
-          let sibling: string | null = null;
-
-          if (out.has(edge.from) && !out.has(edge.to)) {
-            sibling = edge.to;
-          } else if (
-            out.has(edge.to) &&
-            !out.has(edge.from)
-          ) {
-            sibling = edge.from;
-          }
-
+        for (const [a, b] of model.siblingPairs) {
+          // A direct sibling link from you may belong to the other parent's branch.
+          if (a === me || b === me) continue;
+          const sibling =
+            out.has(a) && !out.has(b) ? b : out.has(b) && !out.has(a) ? a : null;
           if (sibling) {
             out.add(sibling);
-
             for (const child of descendants(model, sibling)) {
               out.add(child);
             }
-
             changed = true;
           }
         }
       }
 
-      // Include spouses of family members.
-      return withSpouses(out);
+      const visible = withSpouses(out);
+      if (otherParent) visible.delete(otherParent);
+      return visible;
     }
     case "partner": {
       const out = new Set([me]);

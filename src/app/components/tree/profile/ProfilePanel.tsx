@@ -8,12 +8,13 @@ import { savePersonAvatar, uploadAvatar, validatePhotoFile } from "@/lib/tree/av
 import { initials, nextTabIndex } from "@/lib/tree/profile-utils";
 import type { ApiNode, ApiRelationship } from "@/lib/tree/types";
 
+import BirthplaceTab from "./tabs/BirthplaceTab";
 import ComingSoonTab from "./tabs/ComingSoonTab";
 import HealthTab from "./tabs/HealthTab";
 import OverviewTab from "./tabs/OverviewTab";
 import TimelineTab from "./tabs/TimelineTab";
 import ConnectionsTab from "./tabs/ConnectionsTab";
-import type { TabContext } from "./tabs/shared";
+import type { OverviewField, TabContext } from "./tabs/shared";
 import type { ProfileState } from "./usePersonProfile";
 
 const TABS = [
@@ -30,7 +31,6 @@ type TabId = (typeof TABS)[number]["id"];
 
 const COMING_SOON: Partial<Record<TabId, { title: string; blurb: string }>> = {
   migration: { title: "Migration", blurb: "The places this person has lived, and when they moved." },
-  birthplace: { title: "Birthplace", blurb: "Where this person was born, and what is known about it." },
   scripts: { title: "Scripts", blurb: "Stories and letters that belong to this person." },
   connections: { title: "Connections", blurb: "Everyone this person is linked to, and how." },
 };
@@ -129,7 +129,23 @@ export default function ProfilePanel({
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [draft, setDraft] = useState({ firstName: "", middleName: "", lastName: "", nickname: "", birthDate: "", birthPlace: "", deathDate: "", deathPlace: "", occupation: "", bio: "", currentLocation: "", marriageDate: "" });
+  const [draft, setDraft] = useState({
+    firstName: "",
+    middleName: "",
+    lastName: "",
+    nickname: "",
+    birthDate: "",
+    birthPlace: "",
+    deathDate: "",
+    deathPlace: "",
+    occupation: "",
+    bio: "",
+    currentLocation: "",
+    marriageDate: "",
+    nativePlace: "",
+    bloodGroup: "",
+    hereditaryDisorders: "",
+  });
   // photos that failed to load, so a broken account picture falls back to the uploaded one
   const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
 
@@ -153,6 +169,7 @@ export default function ProfilePanel({
       firstName: node.firstName ?? "", middleName: node.middleName ?? "", lastName: node.lastName ?? "",
       nickname: node.nickname ?? "", birthDate: dateInput(node.birthDate), birthPlace: node.birthPlace ?? "",
       deathDate: dateInput(node.deathDate), deathPlace: node.deathPlace ?? "", occupation: node.occupation ?? "", bio: node.bio ?? "",
+      bloodGroup: node.bloodGroup ?? "",
     }));
     setEditing(false); setActionError(null); setMenuOpen(false);
   }, [node]);
@@ -164,6 +181,9 @@ export default function ProfilePanel({
       ...current,
       currentLocation: profile.profile?.currentLocation ?? "",
       marriageDate: dateInput(profile.profile?.marriageDate),
+      nativePlace: profile.profile?.nativePlace ?? "",
+      bloodGroup: current.bloodGroup || profile.profile?.bloodGroup || "",
+      hereditaryDisorders: profile.profile?.hereditaryDisorders.join("\n") ?? "",
     }));
   }, [profile]);
 
@@ -184,19 +204,31 @@ export default function ProfilePanel({
         nickname: (draft.nickname ?? "").trim(), birthDate: draft.birthDate ? new Date(`${draft.birthDate}T00:00:00.000Z`).toISOString() : null,
         birthPlace: (draft.birthPlace ?? "").trim(), deathDate: draft.deathDate ? new Date(`${draft.deathDate}T00:00:00.000Z`).toISOString() : null,
         deathPlace: (draft.deathPlace ?? "").trim(), occupation: (draft.occupation ?? "").trim(), bio: (draft.bio ?? "").trim(),
+        ...(tab === "health" ? { bloodGroup: draft.bloodGroup.trim() } : {}),
       };
       const response = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}`, {
         method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       const result = await response.json().catch(() => null);
       if (!response.ok) throw new Error(result?.message ?? "Could not save these details.");
+      const familyProfileData = tab === "health"
+        ? {
+            bloodGroup: draft.bloodGroup.trim(),
+            hereditaryDisorders: draft.hereditaryDisorders.split(/\r?\n/).map((condition) => condition.trim()).filter(Boolean),
+          }
+        : tab === "birthplace"
+          ? { nativePlace: draft.nativePlace.trim() }
+          : {
+              currentLocation: draft.currentLocation.trim(),
+              marriageDate: draft.marriageDate ? new Date(`${draft.marriageDate}T00:00:00.000Z`).toISOString() : null,
+            };
       const profileResponse = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}/family-profile`, {
         method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentLocation: (draft.currentLocation ?? "").trim(), marriageDate: draft.marriageDate ? new Date(`${draft.marriageDate}T00:00:00.000Z`).toISOString() : null }),
+        body: JSON.stringify(familyProfileData),
       });
       const profileResult = await profileResponse.json().catch(() => null);
       if (!profileResponse.ok && profileResponse.status !== 404) throw new Error(profileResult?.message ?? "Person details saved, but family profile details could not be saved.");
-      setEditing(false); onPersonChanged();
+      setEditing(false); onPersonChanged(); onRetryProfile();
     } catch (error) { setActionError(error instanceof Error ? error.message : "Could not save these details."); }
     finally { setSaving(false); }
   };
@@ -260,7 +292,82 @@ export default function ProfilePanel({
     tabRefs.current[next]?.focus();
   };
 
-  const ctx: TabContext = { person, node, model, rels, profile, onRetryProfile };
+  const saveOverviewField = async (field: OverviewField, value: string) => {
+    if (!node) throw new Error("This person cannot be edited right now.");
+
+    const isFamilyField =
+      field === "currentLocation" || field === "marriageDate" || field === "nativePlace";
+    let payload: Record<string, string | null>;
+
+    if (isFamilyField) {
+      payload = {
+        [field]: field === "marriageDate"
+          ? value ? new Date(`${value}T00:00:00.000Z`).toISOString() : null
+          : value.trim(),
+      };
+    } else if (field === "fullName") {
+      const parts = value.trim().split(/\s+/).filter(Boolean);
+      if (parts.length === 0) throw new Error("Full name cannot be empty.");
+      const firstName = parts.shift()!;
+      const lastName = parts.length > 1 ? parts.pop()! : "";
+      const middleName = parts.join(" ");
+      payload = { firstName, middleName, lastName, displayName: value.trim() };
+    } else if (field === "birthDate" || field === "deathDate") {
+      payload = {
+        [field]: value ? new Date(`${value}T00:00:00.000Z`).toISOString() : null,
+      };
+    } else {
+      payload = { [field]: value.trim() };
+    }
+
+    const endpoint = isFamilyField
+      ? `/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}/family-profile`
+      : `/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}`;
+    const response = await fetch(endpoint, {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(result?.message ?? "Could not save this field.");
+    }
+
+    onPersonChanged();
+    if (isFamilyField) onRetryProfile();
+  };
+
+  const ctx: TabContext = {
+    person,
+    node,
+    model,
+    rels,
+    profile,
+    onRetryProfile,
+    onEdit: () => {
+      setEditing(true);
+      setActionError(null);
+    },
+    onSaveOverviewField: saveOverviewField,
+  };
+  const editFields: Array<[keyof typeof draft, string]> = tab === "health"
+    ? [["bloodGroup", "Blood group"]]
+    : tab === "birthplace"
+      ? [["birthPlace", "Place of birth"], ["nativePlace", "Native place"]]
+      : [
+          ["firstName", "First name *"],
+          ["middleName", "Middle name (optional)"],
+          ["lastName", "Last name (optional)"],
+          ["nickname", "Known as"],
+          ["birthDate", "Date of birth"],
+          ["birthPlace", "Place of birth"],
+          ["deathDate", "Date of passing"],
+          ["deathPlace", "Place of passing"],
+          ["occupation", "Occupation"],
+          ["currentLocation", "Current location"],
+          ["marriageDate", "Marriage date"],
+        ];
   const location = profile?.status === "ready" ? profile.profile?.currentLocation : null;
   const photoSrc =
     [person.avatarUrl, person.fallbackAvatarUrl].find((u): u is string => !!u && !failedSrcs.includes(u)) ?? null;
@@ -504,19 +611,35 @@ export default function ProfilePanel({
           {actionError && <p role="alert" className="mb-4 rounded-lg border border-[#b4506f]/50 bg-[#5a1b3a]/25 px-3 py-2 text-sm text-[#f0a3b8]">{actionError}</p>}
           {editing ? (
             <form onSubmit={saveDetails} className="space-y-4">
-              <h3 className="futura-medium text-lg">Edit person details</h3>
+              <h3 className="futura-medium text-lg">
+                {tab === "health" ? "Edit health details" : tab === "birthplace" ? "Edit birthplace details" : "Edit person details"}
+              </h3>
               <div className="grid grid-cols-2 gap-3">
-                {([ ["firstName", "First name *"], ["middleName", "Middle name (optional)"], ["lastName", "Last name (optional)"], ["nickname", "Known as"], ["birthDate", "Date of birth"], ["birthPlace", "Place of birth"], ["deathDate", "Date of passing"], ["deathPlace", "Place of passing"], ["occupation", "Occupation"], ["currentLocation", "Current location"], ["marriageDate", "Marriage date"] ] as const).map(([key, label]) => (
+                {editFields.map(([key, label]) => (
                   <label key={key} className="block text-xs text-soft-ivory/60">{label}<input value={draft[key]} type={key === "birthDate" || key === "deathDate" || key === "marriageDate" ? "date" : "text"} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]" /></label>
                 ))}
               </div>
-              <label className="block text-xs text-soft-ivory/60">About<textarea value={draft.bio} onChange={(e) => setDraft((d) => ({ ...d, bio: e.target.value }))} rows={4} className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]" /></label>
+              {tab === "health" && (
+                <label className="block text-xs text-soft-ivory/60">
+                  Hereditary conditions (one per line)
+                  <textarea
+                    value={draft.hereditaryDisorders}
+                    onChange={(e) => setDraft((d) => ({ ...d, hereditaryDisorders: e.target.value }))}
+                    rows={4}
+                    className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]"
+                  />
+                </label>
+              )}
+              {tab === "overview" && (
+                <label className="block text-xs text-soft-ivory/60">About<textarea value={draft.bio} onChange={(e) => setDraft((d) => ({ ...d, bio: e.target.value }))} rows={4} className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]" /></label>
+              )}
               <div className="flex justify-end gap-2"><button type="button" onClick={() => { setEditing(false); setActionError(null); }} className="rounded-full border border-white/20 px-4 py-2 text-sm">Cancel</button><button disabled={saving || !(draft.firstName ?? "").trim()} className="rounded-full bg-[#7b294d] px-5 py-2 text-sm disabled:opacity-50">{saving ? "Saving…" : "Save changes"}</button></div>
             </form>
           ) : <>
-          {tab === "overview" && <OverviewTab {...ctx} />}
+          {tab === "overview" && <OverviewTab key={person.id} {...ctx} />}
           {tab === "timeline" && <TimelineTab {...ctx} />}
           {tab === "health" && <HealthTab {...ctx} />}
+          {tab === "birthplace" && <BirthplaceTab {...ctx} />}
           {tab === "connections" && <ConnectionsTab treeId={treeId} person={person} model={model} rels={rels} onChanged={onRelationshipsChanged} />}
           {COMING_SOON[tab] && tab !== "connections" && <ComingSoonTab {...COMING_SOON[tab]!} />}
           </>}

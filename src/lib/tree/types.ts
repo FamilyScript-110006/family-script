@@ -51,3 +51,11 @@ export type TreeFilter =
   | "father"
   | "partner"
   | "descendants";
+
+export type UserSearchResult = {
+  id: string;
+  name: string;
+  city: string | null;
+  avatarUrl: string | null;
+  mutualRelatives: number;
+};

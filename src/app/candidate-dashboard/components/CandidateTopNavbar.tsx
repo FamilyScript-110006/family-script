@@ -2,7 +2,8 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { useCandidateNavigation } from "./CandidateNavigationProvider";
 import {
   FiBell,
@@ -25,11 +26,24 @@ export default function CandidateTopNavbar({
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
   const { collapsed } = useCandidateNavigation();
+  const pathname = usePathname();
+  const profileMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!profileOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!profileMenuRef.current?.contains(event.target as Node)) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
+  }, [profileOpen]);
 
   return (
     <header
       className={`fixed right-0 top-0 z-[950] h-[64px] border-b border-[#241f1a]/8 bg-[#fdfcf8] transition-[left] duration-300 max-sm:left-[72px] ${
-        collapsed ? "left-[82px]" : "left-[248px] max-lg:left-[82px]"
+        collapsed ? "left-[72px]" : "left-[248px] max-lg:left-[72px]"
       }`}
     >
       <div className="flex h-full items-center gap-3 px-6 max-lg:px-4 max-sm:px-3">
@@ -44,13 +58,15 @@ export default function CandidateTopNavbar({
           <FiMic aria-hidden="true" className="size-4 shrink-0" />
         </label>
 
-        <Link
-          href="/tree?add=person"
-          className="futura-medium inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-[#6f1735] px-4 text-xs text-white shadow-sm transition-colors hover:bg-[#58102a] max-sm:px-3"
-        >
-          <FiPlus aria-hidden="true" className="size-4" />
-          <span className="max-sm:hidden">Create</span>
-        </Link>
+        {pathname !== "/candidate-dashboard" && (
+          <Link
+            href="/tree?add=person"
+            className="futura-medium inline-flex h-10 shrink-0 items-center gap-2 rounded-full bg-[#6f1735] px-4 text-xs text-black shadow-sm transition-colors hover:bg-[#58102a] max-sm:px-3"
+          >
+            <FiPlus aria-hidden="true" className="size-4" />
+            <span className="max-sm:hidden">Create</span>
+          </Link>
+        )}
 
         <button
           type="button"
@@ -69,7 +85,7 @@ export default function CandidateTopNavbar({
           <span className="absolute right-1.5 top-1.5 size-2 rounded-full border border-[#fdfcf8] bg-[#8a2145]" />
         </button>
 
-        <div className="relative">
+        <div ref={profileMenuRef} className="relative">
           <button
             type="button"
             aria-label="Open profile menu"
@@ -91,17 +107,17 @@ export default function CandidateTopNavbar({
           </button>
 
           {profileOpen && (
-            <div className="absolute right-0 top-12 w-48 rounded-lg border border-[#241f1a]/10 bg-[#fdfcf8] p-2 shadow-xl">
-              <p className="truncate px-3 py-2 text-sm text-[#5f5951]">{name}</p>
+            <div className="absolute right-0 top-12 w-48 rounded-lg border border-white/10 bg-[#4a1023] p-2 text-white shadow-xl">
+              <p className="truncate px-3 py-2 text-sm text-white/70">{name}</p>
               <Link
                 href="/candidate-dashboard/settings"
-                className="block rounded-md px-3 py-2 text-sm hover:bg-[#241f1a]/5"
+                className="block rounded-md px-3 py-2 text-sm hover:bg-white/10"
               >
                 User settings
               </Link>
               <Link
                 href="/"
-                className="block rounded-md px-3 py-2 text-sm hover:bg-[#241f1a]/5"
+                className="block rounded-md px-3 py-2 text-sm hover:bg-white/10"
               >
                 Back to website
               </Link>

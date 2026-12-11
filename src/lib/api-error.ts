@@ -1,6 +1,9 @@
 import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
-import { InsufficientPermissionsError } from "@/modules/tree/tree.errors";
+import {
+  InsufficientPermissionsError,
+  InvitationEmailDeliveryError,
+} from "@/modules/tree/tree.errors";
 import { errorResponse } from "./api-response";
 
 /**
@@ -9,6 +12,10 @@ import { errorResponse } from "./api-response";
  * and HTTP status codes.
  */
 export function handleApiError(error: unknown) {
+  if (error instanceof InvitationEmailDeliveryError) {
+    return errorResponse(error.message, 502, { invitationId: error.invitationId });
+  }
+
   // Validation failures should return the flattened field error payload.
   if (error instanceof ZodError) {
     return errorResponse("Validation failed.", 400, error.flatten());
@@ -53,6 +60,7 @@ export function handleApiError(error: unknown) {
       case "TreeAlreadyExistsError":
       case "RelationshipAlreadyExistsError":
       case "ContributorAlreadyExistsError":
+      case "InvitationAlreadyPendingError":
         return errorResponse(error.message, 409);
  
       // ── 410 Gone — the resource existed but is no longer usable ──
@@ -60,14 +68,22 @@ export function handleApiError(error: unknown) {
       case "InvitationAlreadyProcessedError":
         return errorResponse(error.message, 410);
  
+      case "InvitationRecipientMismatchError":
+        return errorResponse(error.message, 403);
+
+      case "EmailConfigurationError":
+        return errorResponse(error.message, 503);
+
       // ── 400 Bad Request — malformed/invalid input relative to context ──
+      case "CannotInviteSelfError":
+      case "InvalidInvitationInputError":
       case "InvalidRelationshipTypeError":
       case "RelationshipCycleError":
       case "NodeNotInTreeError":
       case "InvalidTreeTypeForProfileError":
       case "DerivedRelationshipsRequireFamilyTreeError":
         return errorResponse(error.message, 400);
- 
+
       // Any other Error not explicitly mapped above keeps the
       // previous default behavior.
       default:

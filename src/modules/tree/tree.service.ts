@@ -2,6 +2,8 @@
 
 import slugify from "slugify";
 
+import { env } from "@/config/env";
+import { assertEmailDeliveryConfigured, EmailConfigurationError, sendTreeInvitationEmail } from "@/lib/email";
 
 import { TreeRepository } from "./tree.repository";
 import { CreateTreeInput, UpdateTreeInput, CreateTreeNodeInput, UpdateTreeNodeInput } from "./tree.types";
@@ -32,10 +34,16 @@ import {
   InvitationNotFoundError,
   InvitationExpiredError,
   InvitationAlreadyProcessedError,
+  InvitationAlreadyPendingError,
+  InvitationRecipientMismatchError,
+  CannotInviteSelfError,
+  InvalidInvitationInputError,
+  InvitationEmailDeliveryError,
+  UserNotFoundError,
   ContributorNotFoundError,
   ContributorAlreadyExistsError,
 } from "./tree.errors";
-import { Tree, TreeMemberRole, InvitationStatus } from "@prisma/client";
+import { Invitation, Tree, TreeMemberRole, InvitationStatus } from "@prisma/client";
 import {
   canDeleteTree,
   canEditTree,
@@ -113,6 +121,20 @@ export class TreeService {
     const { tree } = await this.loadTreeWithRole(treeId, userId);
 
     return tree;
+  }
+
+  async getTreeLayoutOffsets(treeId: string, userId: string) {
+    await this.getTreeById(treeId, userId);
+    return this.treeRepository.findLayoutOffsets(treeId, userId);
+  }
+
+  async saveTreeLayoutOffsets(
+    treeId: string,
+    userId: string,
+    offsets: Record<string, number>,
+  ) {
+    await this.getTreeById(treeId, userId);
+    return this.treeRepository.upsertLayoutOffsets(treeId, userId, offsets);
   }
 
   /**
@@ -567,33 +589,181 @@ export class TreeService {
    * Creates an invitation for someone to join a tree as a contributor.
    * Only OWNER/ADMIN can invite.
    */
+  private async getTreeForInvitation(treeId: string, userId: string) {
+    const tree = await this.getTreeById(treeId, userId);
+    const role = await this.resolveMemberRole(tree, userId);
+
+    if (!role || !canInviteMembers(role)) {
+      throw new InsufficientPermissionsError("invite contributors");
+    }
+
+    return tree;
+  }
+
+  private getInvitationUrl(token: string) {
+    if (!env.NEXT_PUBLIC_SITE_URL) {
+      throw new EmailConfigurationError(
+        "Invitation email is unavailable: configure NEXT_PUBLIC_SITE_URL.",
+      );
+    }
+
+    return new URL(
+      `/invitations/tree/${encodeURIComponent(token)}`,
+      env.NEXT_PUBLIC_SITE_URL,
+    ).toString();
+  }
+
+  private async sendContributorInvitationEmail(
+    invitation: Invitation,
+    treeName: string,
+    inviterName: string,
+    invitationUrl: string,
+  ) {
+    if (!invitation.email) {
+      throw new InvalidInvitationInputError("The invitation has no recipient email address.");
+    }
+
+    try {
+      await sendTreeInvitationEmail({
+        email: invitation.email,
+        inviterName,
+        treeName,
+        role: invitation.role,
+        invitationUrl,
+        expiresAt: invitation.expiresAt,
+      });
+    } catch (error) {
+      console.error("[tree.invitation] Email delivery failed.", {
+        invitationId: invitation.id,
+        errorType: error instanceof Error ? error.name : "UnknownError",
+      });
+      throw new InvitationEmailDeliveryError(invitation.id);
+    }
+  }
+
   async inviteContributor(
     treeId: string,
     invitedById: string,
     data: InviteContributorInput
   ) {
-    const tree = await this.getTreeById(treeId, invitedById);
+    const tree = await this.getTreeForInvitation(treeId, invitedById);
  
-    const role = await this.resolveMemberRole(tree, invitedById);
-    if (!role || !canInviteMembers(role)) {
-      throw new InsufficientPermissionsError("invite contributors");
+    const emailInput = data.email?.trim().toLowerCase();
+    if (Boolean(emailInput) === Boolean(data.invitedUserId)) {
+      throw new InvalidInvitationInputError(
+        "Provide either an email address or an existing FamilyScript user.",
+      );
     }
- 
+
+    const invitee = data.invitedUserId
+      ? await this.treeRepository.findUserById(data.invitedUserId)
+      : emailInput
+        ? await this.treeRepository.findUserByEmail(emailInput)
+        : null;
+
+    if (data.invitedUserId && !invitee) {
+      throw new UserNotFoundError();
+    }
+
+    const inviter = await this.treeRepository.findUserById(invitedById);
+    if (!inviter) {
+      throw new UserNotFoundError();
+    }
+
+    const email = (invitee?.email ?? emailInput)?.trim().toLowerCase();
+
+    if (!email) {
+      throw new InvalidInvitationInputError("The invitation recipient could not be resolved.");
+    }
+
+    if (inviter && email === inviter.email.toLowerCase()) {
+      throw new CannotInviteSelfError();
+    }
+
+    if (invitee?.id === invitedById) {
+      throw new CannotInviteSelfError();
+    }
+
+    const invitationRole = data.role ?? TreeMemberRole.VIEWER;
+    if (invitationRole === TreeMemberRole.OWNER) {
+      throw new InvalidInvitationInputError("You cannot invite someone as the tree owner.");
+    }
+
+    const now = new Date();
+    if (invitee && await this.treeRepository.findTreeMember(treeId, invitee.id)) {
+      throw new ContributorAlreadyExistsError();
+    }
+
+    const pendingInvitation = await this.treeRepository.findPendingInvitation(
+      treeId,
+      email,
+      invitee?.id ?? null,
+      now,
+    );
+    if (pendingInvitation) {
+      throw new InvitationAlreadyPendingError();
+    }
+
+    assertEmailDeliveryConfigured();
     const token = crypto.randomUUID();
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+    const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const invitationUrl = this.getInvitationUrl(token);
  
     const invitation = await this.treeRepository.createInvitation(treeId, invitedById, {
-      email: data.email,
-      role: data.role ?? TreeMemberRole.VIEWER,
+      email,
+      invitedUserId: invitee?.id ?? null,
+      role: invitationRole,
       token,
       expiresAt,
     });
  
-    // TODO: wire up real email delivery. Logging for now.
-    console.info(
-      `Tree invitation for ${data.email}: /trees/invitations/${token}/accept`
+    await this.sendContributorInvitationEmail(
+      invitation,
+      tree.name,
+      inviter.name,
+      invitationUrl,
     );
- 
+
+    return invitation;
+  }
+
+  async resendContributorInvitation(
+    treeId: string,
+    invitationId: string,
+    requestedById: string,
+  ) {
+    const tree = await this.getTreeForInvitation(treeId, requestedById);
+    const invitation = await this.treeRepository.findInvitationById(treeId, invitationId);
+
+    if (!invitation) {
+      throw new InvitationNotFoundError();
+    }
+    if (invitation.status !== InvitationStatus.PENDING) {
+      throw new InvitationAlreadyProcessedError(invitation.status);
+    }
+
+    const now = new Date();
+    if (invitation.expiresAt <= now) {
+      await this.treeRepository.updateInvitationStatus(invitation.id, {
+        status: InvitationStatus.EXPIRED,
+      });
+      throw new InvitationExpiredError();
+    }
+
+    const inviter = await this.treeRepository.findUserById(invitation.invitedById);
+    if (!inviter) {
+      throw new UserNotFoundError();
+    }
+
+    assertEmailDeliveryConfigured();
+    const invitationUrl = this.getInvitationUrl(invitation.token);
+    await this.sendContributorInvitationEmail(
+      invitation,
+      tree.name,
+      inviter.name,
+      invitationUrl,
+    );
+
     return invitation;
   }
  
@@ -608,11 +778,26 @@ export class TreeService {
       throw new InvitationNotFoundError();
     }
  
+    const user = await this.treeRepository.findUserById(userId);
+    if (!user) {
+      throw new UserNotFoundError();
+    }
+
+    const userEmail = user.email.trim().toLowerCase();
+    if (
+      (invitation.invitedUserId && invitation.invitedUserId !== userId) ||
+      (!invitation.invitedUserId &&
+        (!invitation.email || invitation.email.trim().toLowerCase() !== userEmail))
+    ) {
+      throw new InvitationRecipientMismatchError();
+    }
+
     if (invitation.status !== InvitationStatus.PENDING) {
       throw new InvitationAlreadyProcessedError(invitation.status);
     }
  
-    if (invitation.expiresAt < new Date()) {
+    const now = new Date();
+    if (invitation.expiresAt <= now) {
       await this.treeRepository.updateInvitationStatus(invitation.id, {
         status: InvitationStatus.EXPIRED,
       });
@@ -628,14 +813,31 @@ export class TreeService {
       throw new ContributorAlreadyExistsError();
     }
  
-    const [member] = await Promise.all([
-      this.treeRepository.createTreeMember(invitation.treeId, userId, invitation.role),
-      this.treeRepository.updateInvitationStatus(invitation.id, {
-        status: InvitationStatus.ACCEPTED,
-        acceptedAt: new Date(),
-        invitedUser: { connect: { id: userId } },
-      }),
-    ]);
+    const member = await this.treeRepository.acceptInvitationTransaction({
+      invitationId: invitation.id,
+      treeId: invitation.treeId,
+      userId,
+      email: userEmail,
+      role: invitation.role,
+      now,
+    });
+
+    if (!member) {
+      const current = await this.treeRepository.findInvitationByToken(token);
+      if (!current) {
+        throw new InvitationNotFoundError();
+      }
+      if (current.status !== InvitationStatus.PENDING) {
+        throw new InvitationAlreadyProcessedError(current.status);
+      }
+      if (current.expiresAt <= now) {
+        await this.treeRepository.updateInvitationStatus(current.id, {
+          status: InvitationStatus.EXPIRED,
+        });
+        throw new InvitationExpiredError();
+      }
+      throw new InvitationRecipientMismatchError();
+    }
  
     return member;
   }
