@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "dev:testing": "node scripts/dev-testing.mjs dev -p 3001",
+    "dev:testing": "dotenv -e .env.testing -- next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
@@ -41,6 +41,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "1.0.0",
+    "dotenv-cli": "^11.1.0",
     "eslint": "^9",
     "eslint-config-next": "16.2.6",
     "eslint-config-prettier": "^10.1.8",
