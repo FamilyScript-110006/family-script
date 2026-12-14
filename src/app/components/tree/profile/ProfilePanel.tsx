@@ -339,6 +339,7 @@ export default function ProfilePanel({
   };
 
   const ctx: TabContext = {
+    treeId,
     person,
     node,
     model,
@@ -350,6 +351,7 @@ export default function ProfilePanel({
       setActionError(null);
     },
     onSaveOverviewField: saveOverviewField,
+    onTreeChanged: onPersonChanged,
   };
   const editFields: Array<[keyof typeof draft, string]> = tab === "health"
     ? [["bloodGroup", "Blood group"]]

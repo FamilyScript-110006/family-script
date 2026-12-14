@@ -13,6 +13,7 @@ export type TabContext = {
   onRetryProfile: () => void;
   onEdit: () => void;
   onSaveOverviewField: (field: OverviewField, value: string) => Promise<void>;
+  onTreeChanged: () => void;
 };
 
 export type OverviewField =
