@@ -16,7 +16,7 @@ interface ImportNode {
   id?: string;
   firstName: string;
   middleName?: string | null;
-  lastName: string;
+  lastName?: string | null;
   maidenName?: string | null;
   displayName?: string | null;
   nickname?: string | null;
@@ -343,7 +343,7 @@ export class TreeImportExportService {
     for (const node of data.nodes) {
       const name =
         node.displayName ??
-        `${node.firstName} ${node.lastName}`.trim();
+        [node.firstName, node.lastName].filter(Boolean).join(" ");
 
       doc
         .fontSize(12)
@@ -384,7 +384,7 @@ export class TreeImportExportService {
       data.nodes.map((node) => [
         node.id,
         node.displayName ??
-          `${node.firstName} ${node.lastName}`.trim(),
+          [node.firstName, node.lastName].filter(Boolean).join(" "),
       ]),
     );
 
@@ -459,7 +459,7 @@ export class TreeImportExportService {
       throw new Error("CSV file is empty.");
     }
 
-    const required = ["firstName", "lastName"];
+    const required = ["firstName"];
 
     for (const field of required) {
       if (!(field in rows[0])) {
@@ -473,7 +473,7 @@ export class TreeImportExportService {
       id: row.id || undefined,
       firstName: row.firstName,
       middleName: row.middleName || null,
-      lastName: row.lastName,
+      lastName: row.lastName || null,
       maidenName: row.maidenName || null,
       displayName: row.displayName || null,
       nickname: row.nickname || null,
@@ -581,7 +581,7 @@ export class TreeImportExportService {
 
             firstName: node.firstName,
             middleName: node.middleName ?? undefined,
-            lastName: node.lastName,
+            lastName: node.lastName ?? undefined,
             maidenName: node.maidenName ?? undefined,
             displayName: node.displayName ?? undefined,
             nickname: node.nickname ?? undefined,

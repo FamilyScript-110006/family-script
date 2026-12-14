@@ -80,7 +80,7 @@ export async function GET(
       displayName: string | null;
       firstName: string;
       middleName: string | null;
-      lastName: string;
+      lastName: string | null;
     }) => {
       if (node.displayName?.trim()) {
         return node.displayName;

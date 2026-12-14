@@ -74,7 +74,7 @@ export interface UpdateMemberRoleInput {
  */
 export interface CreateTreeNodeInput {
   firstName: string;
-  lastName: string;
+  lastName?: string;
   middleName?: string;
   maidenName?: string;
   displayName?: string;
@@ -91,7 +91,7 @@ export interface CreateTreeNodeInput {
   occupation?: string;
   bloodGroup?: string;
 }
- 
+
 /**
  * Data allowed when updating a tree node.
  */

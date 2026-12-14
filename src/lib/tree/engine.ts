@@ -374,9 +374,11 @@ export class TreeEngine {
 
     const plus = new Text({
       text: "+",
-      style: { fontFamily: FONT, fontSize: 12, fill: 0xd0c4c8, align: "center", alpha: 0.72 },
+      style: { fontFamily: FONT, fontSize: 12, fill: 0xd0c4c8, align: "center" },
       resolution: 2,
     });
+    // alpha is a display-object property, not a TextStyle property.
+    plus.alpha = 0.72;
     plus.anchor.set(0.5);
     box.addChild(plus);
 
