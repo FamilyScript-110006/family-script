@@ -4,6 +4,7 @@ import type { ProfileState } from "../usePersonProfile";
 
 /** Everything a tab needs to render one person. */
 export type TabContext = {
+  treeId: string;
   person: Person;
   node: ApiNode | null;
   model: TreeModel;

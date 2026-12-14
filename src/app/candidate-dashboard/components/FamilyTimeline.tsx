@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { FiArrowRight } from "react-icons/fi";
 
 const eras = [
@@ -15,13 +16,13 @@ export default function FamilyTimeline() {
         <h2 className="futura-medium text-[10px] uppercase tracking-[0.22em] text-[#c7abb4]">
           Your family through time
         </h2>
-        <button
-          type="button"
+        <Link
+          href="/timeline"
           aria-label="Open family timeline"
           className="inline-flex size-8 items-center justify-center text-[#f5edef]/80 transition-colors hover:text-white"
         >
           <FiArrowRight aria-hidden="true" className="size-4" />
-        </button>
+        </Link>
       </div>
 
       <div className="relative mt-7 h-[62px]">

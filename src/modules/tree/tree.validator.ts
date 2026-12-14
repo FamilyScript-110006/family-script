@@ -324,12 +324,6 @@ export const timelineQuerySchema = z.object({
 
 export type TimelineQuerySchema = z.infer<typeof timelineQuerySchema>;
 
-export interface TimelineEvent {
-  date: Date;
-  title: string;
-  nodeId: string;
-}
-
 export interface GraphNode {
   id: string;
   label: string;

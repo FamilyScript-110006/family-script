@@ -8,31 +8,31 @@ const urlEndpoint = process.env.NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT;
 export function avatarKey(treeId: string, extension: string) {
   return `family-trees/${treeId}/avatars/${crypto.randomUUID()}.${extension}`;
 }
+export function timelineEventKey(treeId: string, eventId: string, extension: string) {
+  return `family-trees/${treeId}/timeline/${eventId}/${crypto.randomUUID()}.${extension}`;
+}
 
 export function getStorage() {
   if (!privateKey || !urlEndpoint) return null;
+  const upload = async (key: string, bytes: Uint8Array, mime: string) => {
+    if (bytes.byteLength > AVATAR_MAX_BYTES) throw new Error("Photo exceeds the 5 MB limit.");
+    const form = new FormData();
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    form.append("file", new Blob([copy], { type: mime }), key.split("/").pop() ?? "image");
+    form.append("fileName", key.split("/").pop() ?? "image");
+    form.append("folder", `/${key.split("/").slice(0, -1).join("/")}`);
+    form.append("useUniqueFileName", "false");
+    const auth = Buffer.from(`${privateKey}:`).toString("base64");
+    const response = await fetch("https://upload.imagekit.io/api/v1/files/upload", { method: "POST", headers: { Authorization: `Basic ${auth}` }, body: form, cache: "no-store" });
+    const result = await response.json().catch(() => null) as { url?: string; fileId?: string; message?: string; help?: string } | null;
+    if (!response.ok || !result?.url) throw new Error(result?.message || result?.help || `ImageKit upload failed (${response.status}).`);
+    return { url: result.url, fileId: result.fileId ?? null };
+  };
   return {
     async put(key: string, bytes: Uint8Array, mime: string): Promise<string> {
-      if (bytes.byteLength > AVATAR_MAX_BYTES) throw new Error("Photo exceeds the 5 MB limit.");
-      const form = new FormData();
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      form.append("file", new Blob([copy], { type: mime }), key.split("/").pop() ?? "avatar");
-      form.append("fileName", key.split("/").pop() ?? "avatar");
-      form.append("folder", `/${key.split("/").slice(0, -1).join("/")}`);
-      form.append("useUniqueFileName", "false");
-      const auth = Buffer.from(`${privateKey}:`).toString("base64");
-      const response = await fetch("https://upload.imagekit.io/api/v1/files/upload", {
-        method: "POST",
-        headers: { Authorization: `Basic ${auth}` },
-        body: form,
-        cache: "no-store",
-      });
-      const result = await response.json().catch(() => null) as { url?: string; message?: string; help?: string } | null;
-      if (!response.ok || !result?.url) {
-        throw new Error(result?.message || result?.help || `ImageKit upload failed (${response.status}).`);
-      }
-      return result.url;
+      return (await upload(key, bytes, mime)).url;
     },
+    putDetailed: upload,
   };
 }

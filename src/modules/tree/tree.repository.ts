@@ -604,30 +604,68 @@ export class TreeRepository {
     });
   }
 
-  async findNodesWithDates(treeId: string): Promise<TreeNode[]> {
+  /**
+   * People for the family-wide timeline: everyone not deleted, with the fields
+   * the derived birth/death/marriage events are read from.
+   */
+  async findTimelineNodes(treeId: string) {
     return this.db.treeNode.findMany({
-      where: {
-        treeId,
-        deletedAt: null,
-        OR: [{ birthDate: { not: null } }, { deathDate: { not: null } }],
+      where: { treeId, deletedAt: null },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        displayName: true,
+        avatarUrl: true,
+        birthDate: true,
+        birthPlace: true,
+        deathDate: true,
+        deathPlace: true,
+        familyProfile: { select: { marriageDate: true } },
       },
+      orderBy: { createdAt: "asc" },
     });
   }
- 
+
   /**
-   * SPOUSE/PARTNER relationships that have a startDate set, for
-   * "marriage/union" timeline events.
+   * ACTIVE spouse/partner relationships for the family-wide timeline. Undated
+   * ones are included: they pair a couple for the marriageDate fallback.
    */
-  async findRelationshipsWithStartDate(treeId: string): Promise<Relationship[]> {
+  async findTimelineRelationships(treeId: string) {
     return this.db.relationship.findMany({
       where: {
         treeId,
-        startDate: { not: null },
+        status: "ACTIVE",
         type: { in: ["SPOUSE", "PARTNER"] },
       },
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        startDate: true,
+        sourceNodeId: true,
+        targetNodeId: true,
+      },
+    });
+  }
+
+  /**
+   * Custom timeline events for the whole tree, each once, with the people who
+   * took part (not deleted) and their photographs.
+   */
+  async findTimelineCustomEvents(treeId: string) {
+    return this.db.timelineEvent.findMany({
+      where: { treeId, deletedAt: null, source: "CUSTOM", eventDate: { not: null } },
       include: {
-        sourceNode: true,
-        targetNode: true,
+        participants: {
+          where: { node: { deletedAt: null } },
+          include: {
+            node: {
+              select: { id: true, firstName: true, lastName: true, displayName: true, avatarUrl: true },
+            },
+          },
+        },
+        media: { orderBy: { sortOrder: "asc" } },
       },
     });
   }

@@ -1,5 +1,5 @@
 import type { Person, TreeModel } from "./layout";
-import type { ApiNode, ApiRelationship, FamilyProfile } from "./types";
+import type { ApiNode } from "./types";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -12,19 +12,67 @@ function parse(iso?: string | null): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+export type DatePrecision = "YEAR" | "MONTH" | "DAY";
+
 /**
  * "14 March 1938". Dates are read in UTC because that is how they are stored.
  *
- * "Year only" births are saved as 1 January of that year and there is no
- * precision flag, so a 1 January date is shown as just the year. That can hide
- * a genuine 1 January birthday, but it never invents a day and month.
+ * Pass `precision` (timeline events carry one) to show exactly what was
+ * recorded: "1938", "March 1938" or "14 March 1938". Without it (birth and
+ * death dates have no precision flag) a 1 January date is shown as just the
+ * year. That can hide a genuine 1 January birthday, but it never invents a
+ * day and month.
  */
-export function formatDate(iso?: string | null): string | null {
+export function formatDate(iso?: string | null, precision?: DatePrecision): string | null {
   const d = parse(iso);
   if (!d) return null;
   const y = d.getUTCFullYear();
+  if (precision === "YEAR") return String(y);
+  if (precision === "MONTH") return `${MONTHS[d.getUTCMonth()]} ${y}`;
+  if (precision === "DAY") return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${y}`;
   if (d.getUTCMonth() === 0 && d.getUTCDate() === 1) return String(y);
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${y}`;
+}
+
+/**
+ * Precision of a date that was stored without one (birth, death, marriage):
+ * 1 January means "year only", the 1st of any other month means "month only".
+ * Always UTC, matching how the dates are saved.
+ */
+export function inferPrecision(date: Date): DatePrecision {
+  if (date.getUTCMonth() === 0 && date.getUTCDate() === 1) return "YEAR";
+  if (date.getUTCDate() === 1) return "MONTH";
+  return "DAY";
+}
+
+/**
+ * Value for an <input type="number | month | date"> holding `iso`
+ * ("1938", "1938-03" or "1938-03-14"), or "" when the date is missing.
+ */
+export function toDateInputValue(iso: string | null | undefined, precision: DatePrecision): string {
+  const d = parse(iso);
+  if (!d) return "";
+  const y = String(d.getUTCFullYear()).padStart(4, "0");
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return precision === "YEAR" ? y : precision === "MONTH" ? `${y}-${m}` : `${y}-${m}-${day}`;
+}
+
+/**
+ * The inverse of `toDateInputValue`: a UTC ISO timestamp for the form value,
+ * or null when it is empty or not a real date (e.g. "2024-02-31").
+ */
+export function dateInputToIso(value: string, precision: DatePrecision): string | null {
+  const v = value.trim();
+  if (!v) return null;
+  const parts = v.split("-");
+  const expected = precision === "YEAR" ? 1 : precision === "MONTH" ? 2 : 3;
+  if (parts.length !== expected || !parts.every((x) => /^\d+$/.test(x))) return null;
+  const [y, m = 1, d = 1] = parts.map(Number);
+  const date = new Date(0); // 00:00 UTC; setUTCFullYear avoids Date.UTC's 0-99 => 19xx quirk
+  date.setUTCFullYear(y, m - 1, d);
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+  return date.toISOString();
 }
 
 /** Always day + month + year (for audit dates such as "last updated"). */
@@ -102,54 +150,6 @@ export function relationLabel(
     if (side) return `${side} ${label}`;
   }
   return label;
-}
-
-export type TimelineItem = {
-  key: string;
-  date: string; // ISO
-  year: string;
-  /** Present when the date is more precise than the year. */
-  dateLabel: string | null;
-  title: string;
-};
-
-/**
- * Dated life events for one person, built only from data that exists:
- * birth, death, and marriage / partnership dates.
- */
-export function buildTimeline(
-  person: Person,
-  node: ApiNode,
-  rels: ApiRelationship[],
-  model: TreeModel,
-  profile: FamilyProfile | null,
-): TimelineItem[] {
-  const items: TimelineItem[] = [];
-  const add = (key: string, date: string | null | undefined, title: string) => {
-    const year = yearOf(date);
-    if (!date || !year) return;
-    const label = formatDate(date);
-    items.push({ key, date, year, dateLabel: label && label !== year ? label : null, title });
-  };
-
-  add("birth", node.birthDate, node.birthPlace ? `Born in ${node.birthPlace}` : "Born");
-
-  let datedMarriage = false;
-  for (const r of rels) {
-    if (r.type !== "SPOUSE" && r.type !== "PARTNER") continue;
-    if (r.sourceNodeId !== person.id && r.targetNodeId !== person.id) continue;
-    if (!r.startDate) continue;
-    const otherId = r.sourceNodeId === person.id ? r.targetNodeId : r.sourceNodeId;
-    const other = model.people.find((p) => p.id === otherId);
-    if (!other) continue;
-    if (r.type === "SPOUSE") datedMarriage = true;
-    add(`rel-${r.id}`, r.startDate, r.type === "SPOUSE" ? `Married ${other.name}` : `Partnered with ${other.name}`);
-  }
-  if (!datedMarriage) add("marriage", profile?.marriageDate, "Married");
-
-  add("death", node.deathDate, node.deathPlace ? `Passed away in ${node.deathPlace}` : "Passed away");
-
-  return items.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 }
 
 /** Roving-tabindex keyboard model for a horizontal tab list. */

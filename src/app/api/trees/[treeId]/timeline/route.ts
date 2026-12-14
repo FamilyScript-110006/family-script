@@ -16,6 +16,7 @@ const treeService = new TreeService(treeRepository);
 /**
  * GET /api/trees/[treeId]/timeline
  * Optional ?from=YYYY-MM-DD&to=YYYY-MM-DD
+ * Returns { events, viewer: { canEdit } } for FAMILY trees.
  */
 export async function GET(
   request: NextRequest,
@@ -39,9 +40,9 @@ export async function GET(
       to: searchParams.get("to") ?? undefined,
     });
 
-    const events = await treeService.getTreeTimeline(treeId, session.user.id, range);
+    const { events, viewer } = await treeService.getTreeTimeline(treeId, session.user.id, range);
 
-    return successResponse({ events }, "Timeline fetched successfully.");
+    return successResponse({ events, viewer }, "Timeline fetched successfully.");
   } catch (error) {
     return handleApiError(error);
   }

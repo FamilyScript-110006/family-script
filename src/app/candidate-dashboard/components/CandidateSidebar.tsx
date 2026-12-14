@@ -3,21 +3,13 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  FiBookOpen,
-  FiClock,
-  FiGitBranch,
-  FiHome,
-  FiSend,
-} from "react-icons/fi";
+import { FiClock, FiGitBranch, FiHome } from "react-icons/fi";
 import { useCandidateNavigation } from "./CandidateNavigationProvider";
 
 const navigation = [
   { label: "Home", href: "/candidate-dashboard", icon: FiHome },
   { label: "Tree", href: "/tree", icon: FiGitBranch },
-  { label: "Timeline", href: "/candidate-dashboard", icon: FiClock },
-  { label: "Script", href: "/candidate-dashboard", icon: FiBookOpen },
-  { label: "Publish", href: "/candidate-dashboard", icon: FiSend },
+  { label: "Timeline", href: "/timeline", icon: FiClock },
 ];
 
 export default function CandidateSidebar() {
@@ -63,7 +55,8 @@ export default function CandidateSidebar() {
         {navigation.map(({ label, href, icon: Icon }) => {
           const active =
             (label === "Home" && pathname === "/candidate-dashboard") ||
-            (label === "Tree" && pathname.startsWith("/tree"));
+            (label === "Tree" && pathname.startsWith("/tree")) ||
+            (label === "Timeline" && pathname.startsWith("/timeline"));
 
           return (
             <Link

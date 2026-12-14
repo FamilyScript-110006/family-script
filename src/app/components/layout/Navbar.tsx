@@ -253,7 +253,8 @@ export default function Navbar() {
 
   if (
     pathname.startsWith("/candidate-dashboard") ||
-    pathname.startsWith("/tree")
+    pathname.startsWith("/tree") ||
+    pathname.startsWith("/timeline")
   ) {
     return null;
   }

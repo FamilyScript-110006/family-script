@@ -167,7 +167,8 @@ export default function Footer() {
 
   if (
     pathname.startsWith("/candidate-dashboard") ||
-    pathname.startsWith("/tree")
+    pathname.startsWith("/tree") ||
+    pathname.startsWith("/timeline")
   ) {
     return null;
   }

@@ -88,6 +88,7 @@ username String?    @unique
 
   // ===== STORY DOMAIN =====
   stories Story[]
+  timelineEvents TimelineEvent[] @relation("TimelineEventCreator")
 
   // ===== COMMUNICATION DOMAIN =====
   messages Message[]
@@ -320,6 +321,7 @@ model Tree {
   nodes             TreeNode[]
   relationships     Relationship[]
   stories           Story[]
+  timelineEvents TimelineEvent[]
   conversations     Conversation[]
   meetings          Meeting[]
   invitations       Invitation[]
@@ -434,6 +436,8 @@ model TreeNode {
   deletedAt DateTime?
 
   stories Story[]
+  timelineSourceEvents TimelineEvent[] @relation("TimelineEventNodeSource")
+  timelineParticipants TimelineEventParticipant[]
 
   familyProfile FamilyProfile?
   organizationProfile OrganizationProfile?
@@ -492,6 +496,8 @@ model Relationship {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  timelineSourceEvents TimelineEvent[] @relation("TimelineEventRelationshipSource")
+
   @@unique([sourceNodeId, targetNodeId, type])
   @@index([treeId])
   @@index([sourceNodeId])
@@ -546,6 +552,7 @@ model Story {
   node TreeNode? @relation(fields: [nodeId], references: [id], onDelete: SetNull)
 
   media StoryMedia[]
+  timelineEvents TimelineEvent[]
 
   @@index([treeId])
   @@index([authorId])
@@ -1005,6 +1012,89 @@ model Report {
   @@index([entityType])
   @@index([entityId])
   @@index([status])
+}
+
+enum TimelineEventCategory {
+  BIRTH
+  MARRIAGE
+  MIGRATION
+  EDUCATION
+  CAREER
+  LOSS
+  MILESTONE
+  OTHER
+}
+enum TimelineDatePrecision {
+  YEAR
+  MONTH
+  DAY
+}
+enum TimelineEventSource {
+  CUSTOM
+  BIRTH
+  DEATH
+  MARRIAGE
+  PARTNERSHIP
+}
+
+model TimelineEvent {
+  id String @id @default(cuid())
+  treeId String
+  category TimelineEventCategory @default(OTHER)
+  title String @db.VarChar(255)
+  description String? @db.Text
+  eventDate DateTime?
+  datePrecision TimelineDatePrecision @default(DAY)
+  location String? @db.VarChar(255)
+  destination String? @db.VarChar(255)
+  source TimelineEventSource @default(CUSTOM)
+  sourceNodeId String?
+  sourceRelationshipId String?
+  storyId String?
+  createdById String
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tree Tree @relation(fields: [treeId], references: [id], onDelete: Cascade)
+  sourceNode TreeNode? @relation("TimelineEventNodeSource", fields: [sourceNodeId], references: [id], onDelete: Cascade)
+  sourceRelationship Relationship? @relation("TimelineEventRelationshipSource", fields: [sourceRelationshipId], references: [id], onDelete: Cascade)
+  story Story? @relation(fields: [storyId], references: [id], onDelete: SetNull)
+  createdBy User @relation("TimelineEventCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  participants TimelineEventParticipant[]
+  media TimelineEventMedia[]
+  @@unique([sourceNodeId, source])
+  @@unique([sourceRelationshipId, source])
+  @@index([treeId, eventDate])
+  @@index([treeId, deletedAt])
+  @@map("timeline_events")
+}
+
+model TimelineEventParticipant {
+  id String @id @default(cuid())
+  eventId String
+  nodeId String
+  event TimelineEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  node TreeNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  @@unique([eventId, nodeId])
+  @@index([nodeId])
+  @@map("timeline_event_participants")
+}
+
+model TimelineEventMedia {
+  id String @id @default(cuid())
+  eventId String
+  fileId String? @db.VarChar(255)
+  fileUrl String @db.Text
+  mimeType String? @db.VarChar(100)
+  fileSize Int?
+  width Int?
+  height Int?
+  caption String? @db.VarChar(500)
+  sortOrder Int @default(0)
+  createdAt DateTime @default(now())
+  event TimelineEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  @@index([eventId, sortOrder])
+  @@map("timeline_event_media")
 }
 
 model FamilyProfile {

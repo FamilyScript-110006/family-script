@@ -53,7 +53,15 @@ import {
   isAdmin,
 } from "./tree.permissions";
 import { InsufficientPermissionsError } from "./tree.errors";
-import { TimelineEvent, GraphNode, GraphEdge, TreeAnalytics } from "./tree.validator";
+import { GraphNode, GraphEdge, TreeAnalytics } from "./tree.validator";
+import {
+  deriveTimelineEvents,
+  serializeCustomEvent,
+  sortTimelineEvents,
+  type CustomEventRow,
+  type TimelineEventDto,
+  type TimelineResponse,
+} from "@/lib/tree/timeline-events";
 import { DerivedRelationshipsRequireFamilyTreeError } from "./tree.errors";
 import { deriveRelationships, DerivedRelationship } from "./relationship-deriver";
 
@@ -159,6 +167,21 @@ export class TreeService {
   /** Public permission guard for routes that upload assets before attaching them to a node. */
   async assertCanEditTree(treeId: string, userId: string, action = "edit this tree") {
     await this.requireRole(treeId, userId, canEditTree, action);
+  }
+
+  /**
+   * Access for a person's timeline: the caller must be able to VIEW the tree,
+   * which must be a FAMILY tree. `canEdit` uses the same rule as
+   * assertCanEditTree, so the UI and the write endpoints cannot disagree.
+   */
+  async getFamilyTimelineAccess(treeId: string, userId: string) {
+    const { tree, role } = await this.loadTreeWithRole(treeId, userId);
+
+    if (tree.type !== TreeType.FAMILY) {
+      throw new InvalidTreeTypeForProfileError(TreeType.FAMILY, tree.type);
+    }
+
+    return { tree, canEdit: canEditTree(role) };
   }
 
   /**
@@ -898,73 +921,48 @@ export class TreeService {
   }
 
   /**
-   * Builds a chronological timeline of birth/death dates and
-   * SPOUSE/PARTNER relationship start dates, optionally bounded
-   * by a from/to range.
+   * Family-wide timeline for the Editorial view: derived birth, death,
+   * marriage and partnership events plus custom events, each listed once,
+   * oldest first, optionally bounded by a from/to range.
+   *
+   * Requires view access to a FAMILY tree. `viewer.canEdit` follows the same
+   * rule as the write endpoints.
    */
   async getTreeTimeline(
     treeId: string,
     userId: string,
     range: { from?: Date; to?: Date }
-  ): Promise<TimelineEvent[]> {
-    await this.getTreeById(treeId, userId);
- 
-    const [nodesWithDates, relationshipsWithDates] = await Promise.all([
-      this.treeRepository.findNodesWithDates(treeId),
-      this.treeRepository.findRelationshipsWithStartDate(treeId),
+  ): Promise<TimelineResponse> {
+    const { canEdit } = await this.getFamilyTimelineAccess(treeId, userId);
+
+    const [nodes, relationships, customRows] = await Promise.all([
+      this.treeRepository.findTimelineNodes(treeId),
+      this.treeRepository.findTimelineRelationships(treeId),
+      this.treeRepository.findTimelineCustomEvents(treeId),
     ]);
- 
-    const events: TimelineEvent[] = [];
- 
-    for (const node of nodesWithDates) {
-      const displayName =
-        node.displayName ?? `${node.firstName} ${node.lastName}`.trim();
- 
-      if (node.birthDate) {
-        events.push({
-          date: node.birthDate,
-          title: `Birth of ${displayName}`,
-          nodeId: node.id,
-        });
-      }
- 
-      if (node.deathDate) {
-        events.push({
-          date: node.deathDate,
-          title: `Death of ${displayName}`,
-          nodeId: node.id,
-        });
-      }
-    }
- 
-    for (const relationship of relationshipsWithDates) {
-      // sourceNode/targetNode are included via the repository query
-      const source = (relationship as any).sourceNode;
-      const target = (relationship as any).targetNode;
- 
-      const sourceName =
-        source?.displayName ?? `${source?.firstName ?? ""} ${source?.lastName ?? ""}`.trim();
-      const targetName =
-        target?.displayName ?? `${target?.firstName ?? ""} ${target?.lastName ?? ""}`.trim();
- 
-      if (relationship.startDate) {
-        events.push({
-          date: relationship.startDate,
-          title: `${sourceName} & ${targetName} became ${relationship.type.toLowerCase()}s`,
-          nodeId: relationship.sourceNodeId,
-        });
-      }
-    }
- 
-    const filtered = events.filter((event) => {
-      if (range.from && event.date < range.from) return false;
-      if (range.to && event.date > range.to) return false;
+
+    const derived = deriveTimelineEvents({
+      nodes: nodes.map(({ familyProfile, ...node }) => ({
+        ...node,
+        marriageDate: familyProfile?.marriageDate ?? null,
+      })),
+      relationships,
+    });
+
+    const custom = customRows
+      .map((row) => serializeCustomEvent(row as CustomEventRow))
+      .filter((event): event is TimelineEventDto => event !== null);
+
+    const events = [...derived, ...custom].filter((event) => {
+      const time = new Date(event.eventDate).getTime();
+      if (range.from && time < range.from.getTime()) return false;
+      if (range.to && time > range.to.getTime()) return false;
       return true;
     });
- 
-    return filtered.sort((a, b) => a.date.getTime() - b.date.getTime());
+
+    return { events: sortTimelineEvents(events), viewer: { canEdit } };
   }
- 
+
   /**
    * Returns nodes/edges shaped for graph visualization.
    */
