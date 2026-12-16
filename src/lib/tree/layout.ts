@@ -36,12 +36,25 @@ export type TreeModel = {
   edges: Edge[];
   meId: string | null;
   meGen: number;
+  hasVisibleMe: boolean;
   parentsOf: Map<string, string[]>;
   childrenOf: Map<string, string[]>;
   spousesOf: Map<string, string[]>;
   siblingPairs: [string, string][];
   fatherId: string | null;
   motherId: string | null;
+};
+
+export type DerivedGraphEdge = {
+  id: string;
+  source: string;
+  target: string;
+  label: string;
+};
+
+export type LayoutConnectorNode = {
+  id: string;
+  gender: string | null;
 };
 
 function push(m: Map<string, string[]>, k: string, v: string) {
@@ -61,8 +74,12 @@ export function buildTreeModel(
   nodes: ApiNode[],
   rels: ApiRelationship[],
   userId: string,
+  derivedEdges: DerivedGraphEdge[] = [],
+  deletedViewerNodeId: string | null = null,
+  connectorNodes: LayoutConnectorNode[] = [],
 ): TreeModel {
-  const ids = new Set(nodes.map((n) => n.id));
+  const layoutNodes = [...nodes, ...connectorNodes];
+  const ids = new Set(layoutNodes.map((n) => n.id));
   const parentsOf = new Map<string, string[]>();
   const childrenOf = new Map<string, string[]>();
   const spousesOf = new Map<string, string[]>();
@@ -85,6 +102,17 @@ export function buildTreeModel(
       // non-hierarchical: drawn as a labelled dotted line, never moves a person's row
       edges.push({ id: r.id, from: r.sourceNodeId, to: r.targetNodeId, kind: "other", label: r.label ?? undefined });
     }
+  }
+
+  for (const edge of derivedEdges) {
+    if (!ids.has(edge.source) || !ids.has(edge.target)) continue;
+    edges.push({
+      id: edge.id,
+      from: edge.source,
+      to: edge.target,
+      kind: "other",
+      label: edge.label,
+    });
   }
 
   // A partner/spouse inherits the parent's derived child lines. This is
@@ -157,7 +185,7 @@ export function buildTreeModel(
   }
 
   // ---- generations: a child sits below its parents; couples/siblings share a row
-  const gen = new Map<string, number>(nodes.map((n) => [n.id, 0]));
+  const gen = new Map<string, number>(layoutNodes.map((n) => [n.id, 0]));
   const sameRow: [string, string][] = [
     ...edges.filter((e) => e.kind !== "blood" && e.kind !== "other").map((e) => [e.from, e.to] as [string, string]),
     ...siblingPairs,
@@ -190,13 +218,19 @@ export function buildTreeModel(
   }
 
   // ---- me
+  const linkedMe = nodes.find((n) => n.linkedUserId === userId) ?? null;
   const me =
-    nodes.find((n) => n.linkedUserId === userId) ??
-    [...nodes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ??
-    null;
+    linkedMe ??
+    (deletedViewerNodeId
+      ? connectorNodes.find((n) => n.id === deletedViewerNodeId) ?? null
+      : null) ??
+    (deletedViewerNodeId
+      ? null
+      : [...nodes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? null);
+  const meId = me?.id ?? null;
 
   // ---- sides: father's family left, mother's family right
-  const genderById = new Map(nodes.map((n) => [n.id, n.gender]));
+  const genderById = new Map(layoutNodes.map((n) => [n.id, n.gender]));
   const side = new Map<string, -1 | 0 | 1>();
   let fatherId: string | null = null;
   let motherId: string | null = null;
@@ -395,23 +429,24 @@ export function buildTreeModel(
     };
   });
 
-  const meGen = people.find((p) => p.isMe)?.gen ?? 0;
+  const meGen = me ? (gen.get(me.id) ?? minGen) - minGen : 0;
   return {
-  people,
-  edges,
-  meId: me?.id ?? null,
-  meGen,
-  parentsOf,
-  childrenOf,
-  spousesOf,
-  siblingPairs,
-  fatherId,
-  motherId,
+    people,
+    edges,
+    meId,
+    meGen,
+    hasVisibleMe: people.some((person) => person.isMe),
+    parentsOf,
+    childrenOf,
+    spousesOf,
+    siblingPairs,
+    fatherId,
+    motherId,
   };
 }
 
-export function generationLabel(delta: number) {
-  if (delta === 0) return "YOU";
+export function generationLabel(delta: number, hasVisibleMe = true) {
+  if (delta === 0) return hasVisibleMe ? "YOU" : "";
   if (delta === -1) return "PARENTS";
   if (delta < 0) return `${"GREAT-".repeat(-delta - 2)}GRANDPARENTS`;
   if (delta === 1) return "CHILDREN";

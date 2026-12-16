@@ -28,31 +28,40 @@ export default function AutoHideTopBar({ children, keepOpen = false }: Props) {
   const [visible, setVisible] = useState(false);
   const [focusInside, setFocusInside] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pinnedRef = useRef(false);
 
   const noHover = useMedia("(hover: none)");
   const reduceMotion = useMedia("(prefers-reduced-motion: reduce)");
 
-  const clearTimer = () => {
+  const clearTimer = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-  };
+  }, []);
 
   const show = useCallback(() => {
     clearTimer();
     setVisible(true);
-  }, []);
+  }, [clearTimer]);
 
   const scheduleHide = useCallback(() => {
     clearTimer();
     timer.current = setTimeout(() => setVisible(false), HIDE_DELAY_MS);
-  }, []);
+  }, [clearTimer]);
 
-  useEffect(() => clearTimer, []);
+  useEffect(() => clearTimer, [clearTimer]);
 
-  // When the popover closes or focus leaves, start the hide countdown.
+  // Don't hide on reveal. Only restart the countdown after a pinned popover/focus closes.
   useEffect(() => {
-    if (!keepOpen && !focusInside && visible && !noHover) scheduleHide();
-  }, [keepOpen, focusInside, visible, noHover, scheduleHide]);
+    const pinned = keepOpen || focusInside;
+    const wasPinned = pinnedRef.current;
+    pinnedRef.current = pinned;
+
+    if (pinned) {
+      clearTimer();
+    } else if (wasPinned && visible && !noHover) {
+      scheduleHide();
+    }
+  }, [keepOpen, focusInside, visible, noHover, clearTimer, scheduleHide]);
 
   const pinned = keepOpen || focusInside;
   const shown = visible || pinned;

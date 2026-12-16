@@ -671,6 +671,8 @@ export class TreeEngine {
     this.dotted.clear();
     const R = NODE_R;
 
+    for (const [, t] of this.edgeLabels) t.visible = false;
+
     for (const e of this.model.edges) {
       if (!this.isShown(e.from) || !this.isShown(e.to)) continue;
       const a = this.views.get(e.from)?.person;
@@ -678,13 +680,14 @@ export class TreeEngine {
       if (!a || !b) continue;
 
       if (e.kind === "partner") this.dottedLine(a, b);
-      else if (e.kind === "other") this.dottedLine(a, b);
+      else if (e.kind === "other") {
+        this.dottedLine(a, b);
+        if (e.label) this.placeEdgeLabel(e, a, b);
+      }
       else if (e.kind !== "blood") this.curve(e, a, b, R);
     }
 
     this.drawMergedBloodBranches(R);
-
-    for (const [, t] of this.edgeLabels) t.visible = false;
 
     this.drawAddHandles();
     this.solid.stroke({ color: COLORS.blood, width: 1.5, alpha: 0.65 });
@@ -838,7 +841,7 @@ export class TreeEngine {
     const gens = [...new Set(this.model.people.map((p) => p.gen))];
     for (const g of gens) {
       const t = new Text({
-        text: generationLabel(g - this.model.meGen),
+        text: generationLabel(g - this.model.meGen, this.model.hasVisibleMe),
         style: { fontFamily: FONT, fontSize: 11, fill: COLORS.gutter, letterSpacing: 3 },
         resolution: 2,
       });
@@ -934,6 +937,27 @@ export class TreeEngine {
     this.syncGutter();
     this.notifyView();
     this.select(v.person.id);
+  }
+
+  getNodeAtClientPoint(clientX: number, clientY: number): string | null {
+    if (!this.ready) return null;
+    const rect = this.app.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+
+    const local = this.world.toLocal({
+      x: (clientX - rect.left) * (this.app.screen.width / rect.width),
+      y: (clientY - rect.top) * (this.app.screen.height / rect.height),
+    });
+    const radius = NODE_R + 14;
+    let nearest: { id: string; distance: number } | null = null;
+    for (const [id, view] of this.views) {
+      if (!this.isShown(id)) continue;
+      const distance = Math.hypot(view.box.x - local.x, view.box.y - local.y);
+      if (distance <= radius && (!nearest || distance < nearest.distance)) {
+        nearest = { id, distance };
+      }
+    }
+    return nearest?.id ?? null;
   }
 
   /**

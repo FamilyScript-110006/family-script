@@ -34,6 +34,8 @@ export default function OverviewTab({
   const p = profile?.status === "ready" ? profile.profile : null;
   const name = node ? fullName(node) || person.name : person.name;
   const updated = formatDay(node?.updatedAt);
+  const isDeceased =
+    node?.isLiving === false || (node?.isLiving == null && Boolean(node?.deathDate));
 
   const beginEdit = (field: OverviewField, value: string) => {
     setEditingField(field);
@@ -170,14 +172,14 @@ export default function OverviewTab({
           { date: true },
         )}
         {renderField("birthPlace", "Place of birth", node?.birthPlace ?? "", node?.birthPlace ?? "")}
-        {renderField(
+        {isDeceased && renderField(
           "deathDate",
           "Date of passing",
           dateInput(node?.deathDate),
           formatDate(node?.deathDate) ?? "",
           { date: true },
         )}
-        {renderField("deathPlace", "Place of passing", node?.deathPlace ?? "", node?.deathPlace ?? "")}
+        {isDeceased && renderField("deathPlace", "Place of passing", node?.deathPlace ?? "", node?.deathPlace ?? "")}
         {renderField(
           "marriageDate",
           "Marriage date",

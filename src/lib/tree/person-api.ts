@@ -4,6 +4,8 @@
  */
 import { buildRelationshipPayload, type Relation } from "./relation-map";
 
+export const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
+
 export type PersonForm = {
   fullName: string;
   /** Only used when fullName is a single word. */
@@ -107,10 +109,12 @@ export async function createPerson(
   form: PersonForm,
   connection: ConnectionPlan | null,
   progress: Progress,
+  isSelf = false,
 ): Promise<Progress> {
   if (!progress.nodeId) {
     const { firstName, lastName } = splitName(form);
     const body: Record<string, unknown> = { firstName, lastName, isLiving: !form.passed };
+    if (isSelf) body.isSelf = true;
 
     if (form.knownAs.trim()) body.nickname = form.knownAs.trim();
     if (form.birthPlace.trim()) body.birthPlace = form.birthPlace.trim();

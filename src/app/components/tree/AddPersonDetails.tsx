@@ -2,11 +2,9 @@
 
 import { useState } from "react";
 
-import { splitName, type FormErrors, type PersonForm } from "@/lib/tree/person-api";
+import { BLOOD_GROUPS, splitName, type FormErrors, type PersonForm } from "@/lib/tree/person-api";
 
 import PhotoUploader from "./PhotoUploader";
-
-const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
 const input =
   "futura-medium w-full rounded-xl border border-white/12 bg-white/[0.05] px-4 py-3.5 text-[16px] text-soft-ivory outline-none placeholder:text-soft-ivory/35 focus:border-[#b4506f]";
@@ -281,7 +279,15 @@ export default function AddPersonDetails({
           disabled={submitting || photoBusy}
           className="flex items-center gap-2 rounded-full bg-[#4a1230] px-7 py-3.5 text-[16px] text-white disabled:opacity-50"
         >
-          {submitting ? "Adding…" : photoBusy ? "Uploading photo…" : partial ? "Retry" : "Add to the tree"}
+          {submitting
+            ? "Adding…"
+            : photoBusy
+              ? "Uploading photo…"
+              : partial
+                ? "Retry"
+                : note
+                  ? "Save as unplaced"
+                  : "Add to the tree"}
         </button>
       </div>
     </form>

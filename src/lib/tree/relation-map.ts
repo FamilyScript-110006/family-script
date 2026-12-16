@@ -6,7 +6,7 @@
  * !! RelationshipStatus. Check schema.prisma and fix them in this file only.
  */
 
-export type Relation = "parent" | "partner" | "sibling";
+export type Relation = "parent" | "child" | "partner" | "sibling";
 
 export type SubOption = {
   id: string;
@@ -28,13 +28,15 @@ export type RelationDef = {
 export const RELATIONS: RelationDef[] = [
   {
     id: "parent",
-    label: "Parent / Child",
+    label: "Parent",
     noun: "parent",
     direct: true,
-    subOptions: [
-      { id: "parent", label: "Parent", noun: "parent" },
-      { id: "child", label: "Child", noun: "child" },
-    ],
+  },
+  {
+    id: "child",
+    label: "Child",
+    noun: "child",
+    direct: true,
   },
   {
     id: "partner",
@@ -52,7 +54,6 @@ export const RELATIONS: RelationDef[] = [
 
 /** Sub-option chosen automatically when a relation is picked. */
 export const DEFAULT_SUB_OPTION: Partial<Record<Relation, string>> = {
-  parent: "parent",
   partner: "married",
 };
 
@@ -96,9 +97,10 @@ export function buildRelationshipPayload(args: {
 
   switch (relation) {
     case "parent":
-      return subOption === "child"
-        ? { sourceNodeId: connectedId, targetNodeId: newId, type: "PARENT" }
-        : { sourceNodeId: newId, targetNodeId: connectedId, type: "PARENT" };
+      return { sourceNodeId: newId, targetNodeId: connectedId, type: "PARENT" };
+
+    case "child":
+      return { sourceNodeId: connectedId, targetNodeId: newId, type: "PARENT" };
 
     case "partner": {
       const sub = subOption ?? "married";

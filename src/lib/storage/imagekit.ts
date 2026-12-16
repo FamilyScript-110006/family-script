@@ -8,6 +8,9 @@ const urlEndpoint = process.env.NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT;
 export function avatarKey(treeId: string, extension: string) {
   return `family-trees/${treeId}/avatars/${crypto.randomUUID()}.${extension}`;
 }
+export function userAvatarKey(userId: string, extension: string) {
+  return `users/${userId}/avatars/${crypto.randomUUID()}.${extension}`;
+}
 export function timelineEventKey(treeId: string, eventId: string, extension: string) {
   return `family-trees/${treeId}/timeline/${eventId}/${crypto.randomUUID()}.${extension}`;
 }

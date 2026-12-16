@@ -58,7 +58,8 @@ model User {
   locale    String?
   timezone  String?
 
-username String?    @unique
+  // Case-insensitive uniqueness is additionally enforced by a functional index migration.
+  username String?    @unique
   role     UserRole   @default(USER)
   status   UserStatus @default(ACTIVE)
 

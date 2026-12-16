@@ -17,6 +17,18 @@ export interface DerivedRelationship {
   viaMarriage: boolean;
 }
 
+export type RelationshipGraphNode = Pick<
+  TreeNode,
+  "id" | "gender" | "deletedAt" | "linkedUserId"
+>;
+
+export type DerivedConnectorEdge = {
+  id: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  label: string;
+};
+
 const ORDINALS = [
   "",
   "First",
@@ -36,7 +48,7 @@ function ordinal(n: number): string {
 }
 
 function genderedLabel(
-  gender: Gender | undefined,
+  gender: Gender | null | undefined,
   male: string,
   female: string,
   neutral: string
@@ -140,7 +152,7 @@ function addEdge(map: Map<string, Set<string>>, a: string, b: string) {
  */
 export function deriveRelationships(
   rootNodeId: string,
-  nodes: TreeNode[],
+  nodes: Pick<TreeNode, "id" | "gender">[],
   relationships: Relationship[]
 ): DerivedRelationship[] {
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
@@ -338,4 +350,113 @@ export function deriveRelationships(
   }
 
   return derived;
+}
+
+/**
+ * Adds ephemeral visual links between active relatives whose only stored path
+ * passes through soft-deleted nodes. No relationships are written to the DB.
+ */
+export function deriveDeletedConnectorEdges(
+  nodes: RelationshipGraphNode[],
+  relationships: Relationship[],
+): DerivedConnectorEdge[] {
+  const activeIds = new Set(nodes.filter((node) => !node.deletedAt).map((node) => node.id));
+  const deletedIds = new Set(nodes.filter((node) => node.deletedAt).map((node) => node.id));
+  if (activeIds.size < 2 || deletedIds.size === 0) return [];
+
+  const familyTypes = new Set<RelationshipType>([
+    RelationshipType.PARENT,
+    RelationshipType.SPOUSE,
+    RelationshipType.PARTNER,
+    RelationshipType.SIBLING,
+    RelationshipType.GUARDIAN,
+    RelationshipType.OTHER,
+  ]);
+  const deletedAdjacency = new Map<string, Set<string>>();
+  const activeNeighbors = new Map<string, Set<string>>();
+  const representatives = new Map([...activeIds].map((id) => [id, id]));
+
+  const find = (id: string): string => {
+    const parent = representatives.get(id);
+    if (!parent || parent === id) return id;
+    const root = find(parent);
+    representatives.set(id, root);
+    return root;
+  };
+  const join = (a: string, b: string) => {
+    const rootA = find(a);
+    const rootB = find(b);
+    if (rootA !== rootB) representatives.set(rootB, rootA);
+  };
+  const addNeighbor = (map: Map<string, Set<string>>, key: string, value: string) => {
+    const neighbors = map.get(key) ?? new Set<string>();
+    neighbors.add(value);
+    map.set(key, neighbors);
+  };
+
+  for (const relationship of relationships) {
+    if (!familyTypes.has(relationship.type)) continue;
+    const source = relationship.sourceNodeId;
+    const target = relationship.targetNodeId;
+    const sourceActive = activeIds.has(source);
+    const targetActive = activeIds.has(target);
+    const sourceDeleted = deletedIds.has(source);
+    const targetDeleted = deletedIds.has(target);
+
+    if (sourceActive && targetActive) {
+      join(source, target);
+    } else if (sourceDeleted && targetDeleted) {
+      addNeighbor(deletedAdjacency, source, target);
+      addNeighbor(deletedAdjacency, target, source);
+    } else if (sourceDeleted && targetActive) {
+      addNeighbor(activeNeighbors, source, target);
+    } else if (targetDeleted && sourceActive) {
+      addNeighbor(activeNeighbors, target, source);
+    }
+  }
+
+  const edges: DerivedConnectorEdge[] = [];
+  const visited = new Set<string>();
+  const sortedDeletedIds = [...deletedIds].sort();
+
+  for (const startId of sortedDeletedIds) {
+    if (visited.has(startId)) continue;
+
+    const component: string[] = [];
+    const boundary = new Set<string>();
+    const pending = [startId];
+    visited.add(startId);
+    while (pending.length > 0) {
+      const deletedId = pending.pop()!;
+      component.push(deletedId);
+      for (const activeId of activeNeighbors.get(deletedId) ?? []) boundary.add(activeId);
+      for (const adjacentDeletedId of deletedAdjacency.get(deletedId) ?? []) {
+        if (visited.has(adjacentDeletedId)) continue;
+        visited.add(adjacentDeletedId);
+        pending.push(adjacentDeletedId);
+      }
+    }
+
+    const boundaryIds = [...boundary].sort();
+    if (boundaryIds.length < 2) continue;
+
+    const hubId = boundaryIds[0];
+    const componentKey = component.sort()[0];
+    const labels = new Map(
+      deriveRelationships(hubId, nodes, relationships).map(({ nodeId, label }) => [nodeId, label]),
+    );
+
+    for (const targetId of boundaryIds.slice(1)) {
+      if (find(hubId) === find(targetId)) continue;
+      join(hubId, targetId);
+      edges.push({
+        id: `deleted-connector:${componentKey}:${hubId}:${targetId}`,
+        sourceNodeId: hubId,
+        targetNodeId: targetId,
+        label: labels.get(targetId) ?? "Related",
+      });
+    }
+  }
+
+  return edges;
 }

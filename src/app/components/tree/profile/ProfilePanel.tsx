@@ -6,6 +6,7 @@ import type { Person, TreeModel } from "@/lib/tree/layout";
 import { AVATAR_ACCEPT } from "@/lib/storage/image-validation";
 import { savePersonAvatar, uploadAvatar, validatePhotoFile } from "@/lib/tree/avatar-upload";
 import { initials, nextTabIndex } from "@/lib/tree/profile-utils";
+import { BLOOD_GROUPS } from "@/lib/tree/person-api";
 import type { ApiNode, ApiRelationship } from "@/lib/tree/types";
 
 import BirthplaceTab from "./tabs/BirthplaceTab";
@@ -51,6 +52,7 @@ type Props = {
   node: ApiNode | null;
   model: TreeModel;
   rels: ApiRelationship[];
+  supportsDerivedRelationships: boolean;
   /** "You", "Maternal Grandmother", … or null when not known. */
   relationLabel: string | null;
   profile: ProfileState | null;
@@ -75,6 +77,7 @@ export default function ProfilePanel({
   node,
   model,
   rels,
+  supportsDerivedRelationships,
   relationLabel,
   profile,
   onRetryProfile,
@@ -146,6 +149,7 @@ export default function ProfilePanel({
     bloodGroup: "",
     hereditaryDisorders: "",
   });
+  const [isDeceased, setIsDeceased] = useState(false);
   // photos that failed to load, so a broken account picture falls back to the uploaded one
   const [failedSrcs, setFailedSrcs] = useState<string[]>([]);
 
@@ -171,6 +175,7 @@ export default function ProfilePanel({
       deathDate: dateInput(node.deathDate), deathPlace: node.deathPlace ?? "", occupation: node.occupation ?? "", bio: node.bio ?? "",
       bloodGroup: node.bloodGroup ?? "",
     }));
+    setIsDeceased(node.isLiving === false || (node.isLiving == null && Boolean(node.deathDate)));
     setEditing(false); setActionError(null); setMenuOpen(false);
   }, [node]);
 
@@ -202,8 +207,17 @@ export default function ProfilePanel({
         lastName,
         displayName,
         nickname: (draft.nickname ?? "").trim(), birthDate: draft.birthDate ? new Date(`${draft.birthDate}T00:00:00.000Z`).toISOString() : null,
-        birthPlace: (draft.birthPlace ?? "").trim(), deathDate: draft.deathDate ? new Date(`${draft.deathDate}T00:00:00.000Z`).toISOString() : null,
-        deathPlace: (draft.deathPlace ?? "").trim(), occupation: (draft.occupation ?? "").trim(), bio: (draft.bio ?? "").trim(),
+        birthPlace: (draft.birthPlace ?? "").trim(),
+        occupation: (draft.occupation ?? "").trim(), bio: (draft.bio ?? "").trim(),
+        ...(tab === "overview"
+          ? {
+              isLiving: !isDeceased,
+              deathDate: isDeceased && draft.deathDate
+                ? new Date(`${draft.deathDate}T00:00:00.000Z`).toISOString()
+                : null,
+              deathPlace: isDeceased ? draft.deathPlace.trim() : "",
+            }
+          : {}),
         ...(tab === "health" ? { bloodGroup: draft.bloodGroup.trim() } : {}),
       };
       const response = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}`, {
@@ -364,8 +378,10 @@ export default function ProfilePanel({
           ["nickname", "Known as"],
           ["birthDate", "Date of birth"],
           ["birthPlace", "Place of birth"],
-          ["deathDate", "Date of passing"],
-          ["deathPlace", "Place of passing"],
+          ...(isDeceased ? [
+            ["deathDate", "Date of passing"],
+            ["deathPlace", "Place of passing"],
+          ] as Array<[keyof typeof draft, string]> : []),
           ["occupation", "Occupation"],
           ["currentLocation", "Current location"],
           ["marriageDate", "Marriage date"],
@@ -435,7 +451,9 @@ export default function ProfilePanel({
           <button type="button" aria-label="Person actions" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)} className={`grid h-10 w-10 place-items-center rounded-full bg-black/35 text-xl hover:bg-black/55 ${focusRing}`}>⋯</button>
           {menuOpen && <div className="absolute right-0 mt-2 w-44 overflow-hidden rounded-xl border border-white/15 bg-[#24101b] py-1 shadow-xl">
             <button type="button" onClick={() => { setEditing(true); setMenuOpen(false); setTab("overview"); }} className="block w-full px-4 py-2.5 text-left text-sm hover:bg-white/10">Edit details</button>
-            <button type="button" disabled={deleting} onClick={() => { setMenuOpen(false); void deletePerson(); }} className="block w-full px-4 py-2.5 text-left text-sm text-[#f0a3b8] hover:bg-white/10 disabled:opacity-50">{deleting ? "Deleting…" : "Delete person"}</button>
+            {!person.isMe && (
+              <button type="button" disabled={deleting} onClick={() => { setMenuOpen(false); void deletePerson(); }} className="block w-full px-4 py-2.5 text-left text-sm text-[#f0a3b8] hover:bg-white/10 disabled:opacity-50">{deleting ? "Deleting…" : "Delete person"}</button>
+            )}
           </div>}
         </div>
       )}
@@ -616,9 +634,44 @@ export default function ProfilePanel({
               <h3 className="futura-medium text-lg">
                 {tab === "health" ? "Edit health details" : tab === "birthplace" ? "Edit birthplace details" : "Edit person details"}
               </h3>
+              {tab === "overview" && (
+                <label className="flex items-center gap-2 text-sm text-soft-ivory/75">
+                  <input
+                    type="checkbox"
+                    checked={isDeceased}
+                    onChange={(e) => setIsDeceased(e.target.checked)}
+                    className="h-4 w-4 accent-[#b4506f]"
+                  />
+                  This person is deceased
+                </label>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 {editFields.map(([key, label]) => (
-                  <label key={key} className="block text-xs text-soft-ivory/60">{label}<input value={draft[key]} type={key === "birthDate" || key === "deathDate" || key === "marriageDate" ? "date" : "text"} onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]" /></label>
+                  <label key={key} className="block text-xs text-soft-ivory/60">
+                    {label}
+                    {key === "bloodGroup" ? (
+                      <select
+                        value={draft[key]}
+                        onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f] [color-scheme:dark]"
+                      >
+                        <option value="">Not known</option>
+                        {draft.bloodGroup && !BLOOD_GROUPS.some((group) => group === draft.bloodGroup) && (
+                          <option value={draft.bloodGroup}>{draft.bloodGroup}</option>
+                        )}
+                        {BLOOD_GROUPS.map((group) => (
+                          <option key={group} value={group}>{group}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={draft[key]}
+                        type={key === "birthDate" || key === "deathDate" || key === "marriageDate" ? "date" : "text"}
+                        onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm text-soft-ivory outline-none focus:border-[#b4506f]"
+                      />
+                    )}
+                  </label>
                 ))}
               </div>
               {tab === "health" && (
@@ -642,7 +695,16 @@ export default function ProfilePanel({
           {tab === "timeline" && <TimelineTab {...ctx} />}
           {tab === "health" && <HealthTab {...ctx} />}
           {tab === "birthplace" && <BirthplaceTab {...ctx} />}
-          {tab === "connections" && <ConnectionsTab treeId={treeId} person={person} model={model} rels={rels} onChanged={onRelationshipsChanged} />}
+          {tab === "connections" && (
+            <ConnectionsTab
+              treeId={treeId}
+              person={person}
+              model={model}
+              rels={rels}
+              onChanged={onRelationshipsChanged}
+              supportsDerivedRelationships={supportsDerivedRelationships}
+            />
+          )}
           {COMING_SOON[tab] && tab !== "connections" && <ComingSoonTab {...COMING_SOON[tab]!} />}
           </>}
         </div>

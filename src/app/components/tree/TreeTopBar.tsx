@@ -109,7 +109,7 @@ export default function TreeTopBar({
       </div>
 
       {/* Create + dropdown */}
-      <div ref={wrapRef} className="relative">
+      <div ref={wrapRef} className="relative z-10">
         <button
           ref={buttonRef}
           type="button"
@@ -122,7 +122,7 @@ export default function TreeTopBar({
               setMenu(true);
             }
           }}
-          className="futura-medium flex h-11 items-center gap-2 rounded-full bg-[#4a1230] px-5 text-[15px] text-white"
+          className="futura-medium flex h-11 cursor-pointer items-center gap-2 rounded-full bg-[#4a1230] px-5 text-[15px] text-white"
         >
           + Create
         </button>
@@ -132,7 +132,7 @@ export default function TreeTopBar({
             role="menu"
             aria-label="Create"
             onKeyDown={onMenuKeyDown}
-            className="absolute right-0 top-[calc(100%+8px)] w-[300px] rounded-2xl bg-[#fdfaf5] p-2 text-[#1b0b14] shadow-xl"
+            className="absolute right-0 top-[calc(100%+8px)] z-20 w-[300px] rounded-2xl bg-[#fdfaf5] p-2 text-[#1b0b14] shadow-xl"
           >
             {items.map((it, idx) => (
               <button

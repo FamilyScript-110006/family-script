@@ -35,10 +35,14 @@ type Props = {
   treeId: string;
   /** Every node in the tree (the same list GET /api/trees/[treeId]/nodes returns). */
   nodes: ApiNode[];
+  /** Whether the signed-in user already has a linked node in this tree. */
+  hasYouNode: boolean;
   /** Selected node on the canvas, else the logged-in user's node. */
   defaultConnectedId: string | null;
+  initialTab?: "new" | "existing";
+  initialExistingNodeId?: string | null;
   /** Called after the person was created; the parent reloads the tree and focuses them. */
-  onCreated: (nodeId: string) => void;
+  onCreated: (nodeId: string, connected: boolean) => void;
 };
 
 const nameOf = (n: ApiNode) => n.displayName?.trim() || `${n.firstName} ${n.lastName}`.trim();
@@ -62,6 +66,89 @@ function Avatar({ node, size = 28 }: { node: ApiNode; size?: number }) {
     >
       {nameOf(node).charAt(0).toUpperCase()}
     </span>
+  );
+}
+
+function RelationPicker({
+  relation,
+  subOption,
+  onChange,
+  onSubOptionChange,
+  onUnsure,
+}: {
+  relation: Relation | null;
+  subOption: string | null;
+  onChange: (relation: Relation) => void;
+  onSubOptionChange: (option: string) => void;
+  onUnsure?: () => void;
+}) {
+  const definition = relation ? getRelation(relation) : null;
+
+  return (
+    <>
+      <div role="radiogroup" aria-label="Relation" className="grid grid-cols-3 gap-3">
+        {RELATIONS.map((r) => {
+          const active = relation === r.id;
+          return (
+            <button
+              key={r.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => onChange(r.id)}
+              className={`flex h-[94px] flex-col items-center justify-center gap-3 rounded-xl border text-[14px] transition-colors ${
+                active
+                  ? "border-[#b4506f] bg-[#4a1230]/60"
+                  : "border-white/12 bg-white/[0.03] hover:bg-white/[0.07]"
+              }`}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+                <circle cx="12" cy="5" r="2" />
+                <circle cx="6" cy="19" r="2" />
+                <circle cx="18" cy="19" r="2" />
+                <path d="M12 7v4M12 11 6 17M12 11l6 6" />
+              </svg>
+              {r.label}
+            </button>
+          );
+        })}
+      </div>
+      {onUnsure && (
+        <button
+          type="button"
+          onClick={onUnsure}
+          className="mt-3 flex w-full items-center justify-between rounded-xl border border-dashed border-white/20 px-4 py-3 text-left transition-colors hover:border-[#b4506f]/60 hover:bg-white/[0.04]"
+        >
+          <span>
+            <span className="block text-[14px]">Unsure</span>
+            <span className="mt-1 block text-[12px] text-soft-ivory/55">
+              Add them to the unplaced list until you know who to connect them to.
+            </span>
+          </span>
+          <span aria-hidden className="text-[18px]">?</span>
+        </button>
+      )}
+      {definition?.subOptions && (
+        <div className="flex flex-wrap gap-2 pt-4" role="radiogroup" aria-label="Type of connection">
+          {definition.subOptions.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              role="radio"
+              aria-checked={subOption === option.id}
+              onClick={() => onSubOptionChange(option.id)}
+              className={`rounded-full border px-4 py-2 text-[13px] transition-colors ${
+                subOption === option.id
+                  ? "border-[#b4506f] bg-[#4a1230]/60 text-white"
+                  : "border-white/15 text-soft-ivory/80 hover:bg-white/5"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -182,15 +269,19 @@ export default function AddPersonModal({
   onClose,
   treeId,
   nodes,
+  hasYouNode,
   defaultConnectedId,
+  initialTab = "new",
+  initialExistingNodeId = null,
   onCreated,
 }: Props) {
   const [step, setStep] = useState<1 | 2>(1);
   const [tab, setTab] = useState<"new" | "existing">("new");
   const [connectedId, setConnectedId] = useState<string | null>(defaultConnectedId);
   const [relation, setRelation] = useState<Relation | null>("parent");
-  const [subOption, setSubOption] = useState<string | null>(DEFAULT_SUB_OPTION.parent ?? null);
-  const [connect, setConnect] = useState(true); // false after "Skip for now" in step 1
+  const [subOption, setSubOption] = useState<string | null>(null);
+  const [isSelf, setIsSelf] = useState(false);
+  const [connect, setConnect] = useState(true); // false when "Unsure" is selected
   const [existingNodeId, setExistingNodeId] = useState<string | null>(null);
   const [existingError, setExistingError] = useState<string | null>(null);
 
@@ -205,12 +296,13 @@ export default function AddPersonModal({
   useEffect(() => {
     if (!open) return;
     setStep(1);
-    setTab("new");
+    setTab(initialTab);
     setConnectedId(defaultConnectedId);
     setRelation("parent");
-    setSubOption(DEFAULT_SUB_OPTION.parent ?? null);
+    setSubOption(null);
+    setIsSelf(false);
     setConnect(true);
-    setExistingNodeId(null);
+    setExistingNodeId(initialExistingNodeId);
     setExistingError(null);
     setForm(emptyForm);
     setErrors({});
@@ -225,11 +317,15 @@ export default function AddPersonModal({
 
   const connected = nodes.find((n) => n.id === connectedId) ?? null;
   const connectedFirst = connected ? nameOf(connected).split(" ")[0] : "them";
-  const def = relation ? getRelation(relation) : null;
-  const who = form.fullName.trim() ? form.fullName.trim().split(" ")[0] : "They";
+  const who = isSelf
+    ? "You"
+    : form.fullName.trim()
+      ? form.fullName.trim().split(" ")[0]
+      : "They";
   const noun = relationNoun(relation, subOption);
 
   const pickRelation = (r: Relation) => {
+    setIsSelf(false);
     setRelation(r);
     setSubOption(DEFAULT_SUB_OPTION[r] ?? null);
   };
@@ -238,9 +334,11 @@ export default function AddPersonModal({
   const partial = !!progress.current.nodeId;
   const willConnect = connect && !!relation && !!connectedId;
 
-  const note = !willConnect
-    ? "They'll be added to unplaced people. Drag them onto a branch whenever you're ready."
-    : null;
+  const note = isSelf
+    ? "Your node will be added to unplaced people. Connect it to your family whenever you're ready."
+    : !willConnect
+      ? "They'll be added to unplaced people. Drag them onto a branch whenever you're ready."
+      : null;
 
   const submit = async (skipConnection = false) => {
     const found = validatePerson(form);
@@ -259,13 +357,18 @@ export default function AddPersonModal({
     setSubmitting(true);
     setError(null);
     try {
-      await createPerson(treeId, form, plan, progress.current);
-      onCreated(progress.current.nodeId!);
+      await createPerson(treeId, form, plan, progress.current, isSelf);
+      onCreated(progress.current.nodeId!, !!plan);
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Something went wrong.";
+      const addedMessage = isSelf ? "You were" : who === "They" ? "They were" : `${who} was`;
       setError(
         progress.current.nodeId
-          ? `${who === "They" ? "They were" : `${who} was`} added, but a later step failed: ${msg} They're in unplaced people until this works. Retry, or keep them as they are.`
+          ? `${addedMessage} added, but a later step failed: ${msg} ${
+              isSelf
+                ? "Your node is in unplaced people until this works. Retry, or keep it as it is."
+                : "They're in unplaced people until this works. Retry, or keep them as they are."
+            }`
           : `Couldn't add this person: ${msg}`,
       );
     } finally {
@@ -294,7 +397,7 @@ export default function AddPersonModal({
       });
       const result = await response.json().catch(() => null);
       if (!response.ok) throw new Error(result?.message ?? "Could not connect this person.");
-      onCreated(existingNodeId);
+      onCreated(existingNodeId, true);
     } catch (error) {
       setExistingError(error instanceof Error ? error.message : "Could not connect this person.");
     } finally {
@@ -302,7 +405,7 @@ export default function AddPersonModal({
     }
   };
 
-  const onSkip = () => (partial ? onCreated(progress.current.nodeId!) : submit(true));
+  const onSkip = () => (partial ? onCreated(progress.current.nodeId!, false) : submit(true));
 
   return (
     <div
@@ -371,6 +474,13 @@ export default function AddPersonModal({
             <h3 className="mb-6 mt-3 text-[24px] leading-tight">
               Connect someone already in this tree.
             </h3>
+            <p className="mb-3 text-[14px] text-soft-ivory/70">Choose how they are related to {connectedFirst}.</p>
+            <RelationPicker
+              relation={relation}
+              subOption={subOption}
+              onChange={pickRelation}
+              onSubOptionChange={setSubOption}
+            />
             <div className="grid max-h-[420px] grid-cols-2 gap-3 overflow-y-auto pr-1 max-sm:grid-cols-1">
               {nodes
                 .filter((node) => node.id !== connectedId)
@@ -398,16 +508,18 @@ export default function AddPersonModal({
             {existingError && <p role="alert" className="mt-4 text-[14px] text-[#f0a3b8]">{existingError}</p>}
             <div className="mt-8 flex justify-end gap-3 border-t border-white/10 pt-6">
               <button type="button" onClick={onClose} className="rounded-full border border-white/20 px-6 py-3 text-[16px]">Cancel</button>
-              <button type="button" disabled={!existingNodeId || submitting} onClick={connectExistingNode} className="rounded-full bg-[#4a1230] px-7 py-3.5 text-[16px] text-white disabled:opacity-40">
+              <button type="button" disabled={!existingNodeId || !connectedId || !relation || submitting} onClick={connectExistingNode} className="rounded-full bg-[#4a1230] px-7 py-3.5 text-[16px] text-white disabled:opacity-40">
                 {submitting ? "Connecting…" : "Connect person"}
               </button>
             </div>
           </div>
         ) : step === 2 ? (
           <>
-            <p className="text-[12px] uppercase tracking-[0.18em] text-soft-ivory/55">Add what you know</p>
+            <p className="text-[12px] uppercase tracking-[0.18em] text-soft-ivory/55">
+              {isSelf ? "Set up your node" : "Add what you know"}
+            </p>
             <h2 id="add-person-title" className="mb-8 mt-3 text-[38px] leading-tight">
-              Give this branch a name.
+              {isSelf ? "Add your details." : "Give this branch a name."}
             </h2>
             <AddPersonDetails
               treeId={treeId}
@@ -432,37 +544,50 @@ export default function AddPersonModal({
             </h2>
             <p className="mt-2 text-[16px] text-soft-ivory/75">Start with how they&rsquo;re connected.</p>
 
+            <button
+              type="button"
+              disabled={hasYouNode}
+              onClick={() => {
+                setIsSelf(true);
+                setRelation(null);
+                setSubOption(null);
+                setConnect(false);
+                setStep(2);
+              }}
+              className={`mt-6 flex w-full items-center justify-between rounded-xl border px-5 py-4 text-left transition-colors ${
+                hasYouNode
+                  ? "cursor-not-allowed border-white/10 bg-white/[0.02] text-soft-ivory/35"
+                  : "border-[#b4506f]/60 bg-[#4a1230]/35 text-white hover:bg-[#4a1230]/60"
+              }`}
+            >
+              <span>
+                <span className="block text-[15px]">Add YOU node</span>
+                <span className="mt-1 block text-[12px] text-soft-ivory/55">
+                  {hasYouNode ? "Your node already exists in this tree." : "Create a node linked to your account."}
+                </span>
+              </span>
+              <span className="text-[12px] uppercase tracking-[0.18em]">You</span>
+            </button>
+
             <div className="mt-6">
               <ConnectedToSelect nodes={nodes} value={connectedId} onChange={setConnectedId} />
             </div>
 
             {/* relation tiles */}
-            <div role="radiogroup" aria-label="Relation" className="mt-6 grid grid-cols-3 gap-3">
-              {RELATIONS.map((r) => {
-                const active = relation === r.id;
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => pickRelation(r.id)}
-                    className={`flex h-[94px] flex-col items-center justify-center gap-3 rounded-xl border text-[14px] transition-colors ${
-                      active
-                        ? "border-[#b4506f] bg-[#4a1230]/60"
-                        : "border-white/12 bg-white/[0.03] hover:bg-white/[0.07]"
-                    }`}
-                  >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
-                      <circle cx="12" cy="5" r="2" />
-                      <circle cx="6" cy="19" r="2" />
-                      <circle cx="18" cy="19" r="2" />
-                      <path d="M12 7v4M12 11 6 17M12 11l6 6" />
-                    </svg>
-                    {r.label}
-                  </button>
-                );
-              })}
+            <div className="mt-6">
+              <RelationPicker
+                relation={relation}
+                subOption={subOption}
+                onChange={pickRelation}
+                onSubOptionChange={setSubOption}
+                onUnsure={() => {
+                  setIsSelf(false);
+                  setRelation(null);
+                  setSubOption(null);
+                  setConnect(false);
+                  setStep(2);
+                }}
+              />
             </div>
 
             {/* preview */}
@@ -472,49 +597,8 @@ export default function AddPersonModal({
               </span>
             </div>
 
-            {/* sub-options, animated open/close */}
-            <div
-              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                def?.subOptions
-                  ? "grid-rows-[1fr] opacity-100"
-                  : "grid-rows-[0fr] opacity-0"
-              }`}
-              aria-hidden={!def?.subOptions}
-            >
-              <div className="overflow-hidden">
-                <div className="flex flex-wrap gap-2 pt-4" role="radiogroup" aria-label="Type of connection">
-                  {def?.subOptions?.map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={subOption === s.id}
-                      onClick={() => setSubOption(s.id)}
-                      className={`rounded-full border px-4 py-2 text-[13px] transition-colors ${
-                        subOption === s.id
-                          ? "border-[#b4506f] bg-[#4a1230]/60 text-white"
-                          : "border-white/15 text-soft-ivory/80 hover:bg-white/5"
-                      }`}
-                    >
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
             {/* footer */}
-            <div className="mt-8 flex items-center justify-between border-t border-white/10 pt-6">
-              <button
-                type="button"
-                onClick={() => {
-                  setConnect(false);
-                  setStep(2);
-                }}
-                className="text-[16px] underline underline-offset-4"
-              >
-                Skip for now
-              </button>
+            <div className="mt-8 flex items-center justify-end border-t border-white/10 pt-6">
               <button
                 type="button"
                 disabled={!canContinue}
