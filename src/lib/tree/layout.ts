@@ -165,7 +165,14 @@ export function buildTreeModel(
   for (let i = 0; i < 60; i++) {
     let changed = false;
     for (const [child, parents] of parentsOf) {
-      const g = Math.max(...parents.map((p) => gen.get(p) ?? 0)) + 1;
+      const parentGen = Math.max(...parents.map((p) => gen.get(p) ?? 0));
+      for (const parent of parents) {
+        if (parentGen > (gen.get(parent) ?? 0)) {
+          gen.set(parent, parentGen);
+          changed = true;
+        }
+      }
+      const g = parentGen + 1;
       if (g > (gen.get(child) ?? 0)) {
         gen.set(child, g);
         changed = true;
