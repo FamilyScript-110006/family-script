@@ -63,7 +63,11 @@ import {
   type TimelineResponse,
 } from "@/lib/tree/timeline-events";
 import { DerivedRelationshipsRequireFamilyTreeError } from "./tree.errors";
-import { deriveRelationships, DerivedRelationship } from "./relationship-deriver";
+import {
+  deriveDeletedConnectorEdges,
+  deriveRelationships,
+  DerivedRelationship,
+} from "./relationship-deriver";
 
 
 
@@ -344,7 +348,16 @@ export class TreeService {
    */
   async deleteTreeNode(treeId: string, nodeId: string, userId: string) {
     await this.requireRole(treeId, userId, canEditTree, "remove people from this tree");
-    await this.getTreeNodeById(treeId, nodeId);
+    const node = await this.getTreeNodeById(treeId, nodeId);
+    const treeNodes = await this.treeRepository.findNodesForRelationshipGraph(treeId);
+    const hasLinkedViewerNode = treeNodes.some((treeNode) => treeNode.linkedUserId === userId);
+    const isFallbackViewerNode =
+      !hasLinkedViewerNode &&
+      (await this.treeRepository.findNodesByTree(treeId))[0]?.id === nodeId;
+
+    if (node.linkedUserId === userId || isFallbackViewerNode) {
+      throw new InvalidTreeOperationError("The You node cannot be deleted.");
+    }
  
     return this.treeRepository.softDeleteNode(nodeId);
   }
@@ -967,26 +980,58 @@ export class TreeService {
    * Returns nodes/edges shaped for graph visualization.
    */
   async getTreeGraph(treeId: string, userId: string) {
-    await this.getTreeById(treeId, userId);
+    const tree = await this.getTreeById(treeId, userId);
  
-    const [nodes, relationships] = await Promise.all([
+    const [nodes, relationshipNodes, relationships] = await Promise.all([
       this.treeRepository.findNodesForGraph(treeId),
+      this.treeRepository.findNodesForRelationshipGraph(treeId),
       this.treeRepository.findRelationshipsByTree(treeId),
     ]);
+    const activeNodeIds = new Set(nodes.map((node) => node.id));
  
     const graphNodes: GraphNode[] = nodes.map((node) => ({
       id: node.id,
       label: node.displayName ?? `${node.firstName} ${node.lastName}`.trim(),
     }));
  
-    const graphEdges: GraphEdge[] = relationships.map((rel) => ({
-      id: rel.id,
-      source: rel.sourceNodeId,
-      target: rel.targetNodeId,
-      type: rel.type,
-    }));
- 
-    return { nodes: graphNodes, edges: graphEdges };
+    const graphEdges: GraphEdge[] = relationships
+      .filter((rel) => activeNodeIds.has(rel.sourceNodeId) && activeNodeIds.has(rel.targetNodeId))
+      .map((rel) => ({
+        id: rel.id,
+        source: rel.sourceNodeId,
+        target: rel.targetNodeId,
+        type: rel.type,
+      }));
+    const derivedEdges: GraphEdge[] =
+      tree.type === TreeType.FAMILY
+        ? deriveDeletedConnectorEdges(relationshipNodes, relationships).map((edge) => ({
+          id: edge.id,
+          source: edge.sourceNodeId,
+          target: edge.targetNodeId,
+          type: RelationshipType.OTHER,
+          label: edge.label,
+          derived: true,
+        }))
+        : [];
+    const viewerNodeId =
+      relationshipNodes.find((node) => node.linkedUserId === userId && node.deletedAt === null)?.id ??
+      relationshipNodes.find((node) => node.linkedUserId === userId)?.id ??
+      null;
+    const connectorNodes = relationshipNodes
+      .filter((node) => node.deletedAt !== null)
+      .map((node) => ({
+        id: node.id,
+        gender: node.gender,
+      }));
+
+    return {
+      nodes: graphNodes,
+      edges: graphEdges,
+      derivedEdges,
+      viewerNodeId,
+      connectorNodes,
+      supportsDerivedRelationships: tree.type === TreeType.FAMILY,
+    };
   }
  
   /**
@@ -1031,14 +1076,25 @@ export class TreeService {
       throw new DerivedRelationshipsRequireFamilyTreeError(tree.type);
     }
 
-    await this.getTreeNodeById(treeId, nodeId);
-
     const [nodes, relationships] = await Promise.all([
-      this.treeRepository.findNodesByTree(treeId),
+      this.treeRepository.findNodesForRelationshipGraph(treeId),
       this.treeRepository.findRelationshipsByTree(treeId),
     ]);
 
-    return deriveRelationships(nodeId, nodes, relationships);
+    const rootNode = nodes.find((node) => node.id === nodeId);
+    if (
+      !rootNode ||
+      (rootNode.deletedAt !== null && rootNode.linkedUserId !== userId)
+    ) {
+      throw new TreeNodeNotFoundError();
+    }
+
+    const activeNodeIds = new Set(
+      nodes.filter((node) => node.deletedAt === null).map((node) => node.id),
+    );
+    return deriveRelationships(nodeId, nodes, relationships).filter((relationship) =>
+      activeNodeIds.has(relationship.nodeId),
+    );
   }
 
 }

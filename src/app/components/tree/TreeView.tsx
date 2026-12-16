@@ -8,7 +8,12 @@ import TreeMinimap, { type MinimapHandle } from "./TreeMinimap";
 import TreeTopBar from "./TreeTopBar";
 import ProfilePanel from "./profile/ProfilePanel";
 import { usePersonProfile, useViewerLabels } from "./profile/usePersonProfile";
-import { buildTreeModel, visibleIds } from "@/lib/tree/layout";
+import {
+  buildTreeModel,
+  visibleIds,
+  type DerivedGraphEdge,
+  type LayoutConnectorNode,
+} from "@/lib/tree/layout";
 import { relationLabel } from "@/lib/tree/profile-utils";
 import type { TreeEngine } from "@/lib/tree/engine";
 import type { ApiNode, ApiRelationship, TreeFilter } from "@/lib/tree/types";
@@ -93,6 +98,7 @@ async function loadTreeOffsets(treeId: string, userId: string) {
 
 const glass =
   "rounded-full border border-white/10 bg-[#1b0b14]/80 backdrop-blur-md text-soft-ivory futura-medium";
+const UNPLACED_NODE_MIME = "application/x-family-script-unplaced-node";
 
 export default function TreeView({
   treeId,
@@ -108,7 +114,14 @@ export default function TreeView({
   const layoutSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const minimapRef = useRef<MinimapHandle>(null);
 
-  const [data, setData] = useState<{ nodes: ApiNode[]; rels: ApiRelationship[] } | null>(null);
+  const [data, setData] = useState<{
+    nodes: ApiNode[];
+    rels: ApiRelationship[];
+    derivedEdges: DerivedGraphEdge[];
+    viewerNodeId: string | null;
+    connectorNodes: LayoutConnectorNode[];
+    supportsDerivedRelationships: boolean;
+  } | null>(null);
   const [error, setError] = useState("");
   const [layoutError, setLayoutError] = useState("");
   const [filter, setFilter] = useState<TreeFilter>("everyone");
@@ -119,6 +132,9 @@ export default function TreeView({
   const [createOpen, setCreateOpen] = useState(false);
   const [addPersonOpen, setAddPersonOpen] = useState(false);
   const [addPersonConnectedId, setAddPersonConnectedId] = useState<string | null>(null);
+  const [addPersonInitialTab, setAddPersonInitialTab] = useState<"new" | "existing">("new");
+  const [addPersonInitialExistingId, setAddPersonInitialExistingId] = useState<string | null>(null);
+  const [unplacedOpen, setUnplacedOpen] = useState(false);
 
   const pendingFocusRef = useRef<string | null>(null);
 
@@ -137,11 +153,26 @@ export default function TreeView({
   }, []);
 
   const load = useCallback(async () => {
-    const [nodes, rels] = await Promise.all([
+    const [nodes, rels, graph] = await Promise.all([
       getJson<ApiNode[]>(`/api/trees/${treeId}/nodes`),
       getJson<ApiRelationship[]>(`/api/trees/${treeId}/relationships`),
+      getJson<{
+        derivedEdges: DerivedGraphEdge[];
+        viewerNodeId: string | null;
+        connectorNodes: LayoutConnectorNode[];
+        supportsDerivedRelationships: boolean;
+      }>(
+        `/api/trees/${treeId}/graph`,
+      ),
     ]);
-    setData({ nodes, rels });
+    setData({
+      nodes,
+      rels,
+      derivedEdges: graph.derivedEdges,
+      viewerNodeId: graph.viewerNodeId,
+      connectorNodes: graph.connectorNodes,
+      supportsDerivedRelationships: graph.supportsDerivedRelationships,
+    });
   }, [treeId]);
 
   useEffect(() => {
@@ -152,9 +183,32 @@ export default function TreeView({
     };
   }, [load]);
 
+  const { placedNodes, unplacedNodes } = useMemo(() => {
+    if (!data) return { placedNodes: [], unplacedNodes: [] };
+    const connectedIds = new Set<string>();
+    for (const relationship of data.rels) {
+      connectedIds.add(relationship.sourceNodeId);
+      connectedIds.add(relationship.targetNodeId);
+    }
+    return {
+      placedNodes: data.nodes.filter((node) => connectedIds.has(node.id)),
+      unplacedNodes: data.nodes.filter((node) => !connectedIds.has(node.id)),
+    };
+  }, [data]);
+
   const model = useMemo(
-    () => (data ? buildTreeModel(data.nodes, data.rels, userId) : null),
-    [data, userId],
+    () =>
+      data
+        ? buildTreeModel(
+            placedNodes,
+            data.rels,
+            userId,
+            data.derivedEdges,
+            data.viewerNodeId,
+            data.connectorNodes,
+          )
+        : null,
+    [data, placedNodes, userId],
   );
 
   // mount / unmount the Pixi canvas
@@ -180,6 +234,8 @@ export default function TreeView({
             onSelect: handleSelect,
             onAddPerson: (connectedId) => {
               setAddPersonConnectedId(connectedId);
+              setAddPersonInitialTab("new");
+              setAddPersonInitialExistingId(null);
               setAddPersonOpen(true);
             },
             onHover: (id, x, y) => setHovered(id ? { id, x, y } : null),
@@ -231,13 +287,41 @@ export default function TreeView({
   const shown = model ? (visibleIds(model, filter)?.size ?? model.people.length) : 0;
   const selected = model?.people.find((p) => p.id === selectedId) ?? null;
   const selectedNode = data?.nodes.find((n) => n.id === selectedId) ?? null;
+  const defaultConnectedNodeId =
+    addPersonConnectedId ??
+    (selectedId && placedNodes.some((node) => node.id === selectedId) ? selectedId : null) ??
+    model?.people.find((person) => person.isMe)?.id ??
+    data?.nodes.find((node) => node.linkedUserId === userId)?.id ??
+    placedNodes[0]?.id ??
+    null;
+
+  const openAddRelative = (nodeId: string) => {
+    setAddPersonConnectedId(nodeId);
+    setAddPersonInitialTab("new");
+    setAddPersonInitialExistingId(null);
+    setAddPersonOpen(true);
+  };
+
+  const openConnectExisting = (nodeId: string, connectedId?: string) => {
+    const targetId = connectedId ??
+      (selectedId && placedNodes.some((node) => node.id === selectedId)
+        ? selectedId
+        : model?.people.find((person) => person.isMe)?.id ?? placedNodes[0]?.id);
+    if (!targetId || targetId === nodeId) return;
+    setAddPersonConnectedId(targetId);
+    setAddPersonInitialTab("existing");
+    setAddPersonInitialExistingId(nodeId);
+    setAddPersonOpen(true);
+  };
 
   // profile data for the open person (cached) and "how are they related to me"
   const { state: profileState, retry: retryProfile } = usePersonProfile(treeId, selected ? selected.id : null);
   const viewerLabels = useViewerLabels(
     treeId,
-    model?.meId ?? null,
-    data ? `${data.nodes.length}:${data.rels.length}` : "",
+    data?.viewerNodeId ?? model?.meId ?? null,
+    data
+      ? `${data.nodes.length}:${data.rels.length}:${data.derivedEdges.length}:${data.viewerNodeId ?? ""}`
+      : "",
   );
 
   const closeProfile = useCallback(() => {
@@ -261,7 +345,96 @@ export default function TreeView({
         } as CSSProperties
       }
     >
-      <div ref={hostRef} className="absolute inset-0" />
+      <div
+        ref={hostRef}
+        className="absolute inset-0"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes(UNPLACED_NODE_MIME)) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "link";
+          }
+        }}
+        onDrop={(event) => {
+          const nodeId = event.dataTransfer.getData(UNPLACED_NODE_MIME);
+          if (!nodeId) return;
+          event.preventDefault();
+          const targetId = engineRef.current?.getNodeAtClientPoint(event.clientX, event.clientY);
+          if (targetId) openConnectExisting(nodeId, targetId);
+        }}
+      />
+      {unplacedNodes.length > 0 && (
+        <div className="absolute left-6 top-20 z-[30] w-[min(340px,calc(100vw-3rem))]">
+          <button
+            type="button"
+            aria-expanded={unplacedOpen}
+            onClick={() => setUnplacedOpen((open) => !open)}
+            className="flex w-full items-center gap-3 rounded-2xl border border-white/15 bg-[#1b0a13]/90 px-4 py-3 text-left text-soft-ivory shadow-lg backdrop-blur-md"
+          >
+            <span className="flex shrink-0 -space-x-2">
+              {unplacedNodes.slice(0, 3).map((node) => {
+                const name = node.displayName?.trim() || [node.firstName, node.lastName].filter(Boolean).join(" ");
+                return node.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={node.id} src={node.avatarUrl} alt="" className="size-8 rounded-full border border-[#1b0a13] object-cover" />
+                ) : (
+                  <span key={node.id} className="grid size-8 place-items-center rounded-full border border-[#1b0a13] bg-[#5a1b3a] text-[10px]">
+                    {name.slice(0, 2).toUpperCase()}
+                  </span>
+                );
+              })}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-semibold">
+                {unplacedNodes.length} unplaced {unplacedNodes.length === 1 ? "person" : "people"}
+              </span>
+              <span className="mt-0.5 block text-[11px] text-soft-ivory/55">
+                Drag someone onto a person to connect them
+              </span>
+            </span>
+            <span aria-hidden className="text-[20px] leading-none">{unplacedOpen ? "⌄" : "→"}</span>
+          </button>
+          {unplacedOpen && (
+            <div className="mt-2 space-y-2 rounded-2xl border border-white/10 bg-[#1b0a13]/95 p-2 shadow-xl backdrop-blur-md">
+              {unplacedNodes.map((node) => {
+                const name = node.displayName?.trim() || [node.firstName, node.lastName].filter(Boolean).join(" ");
+                return (
+                  <div
+                    key={node.id}
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData(UNPLACED_NODE_MIME, node.id);
+                      event.dataTransfer.effectAllowed = "link";
+                    }}
+                    className="cursor-grab rounded-xl border border-white/10 bg-white/[0.03] p-3 active:cursor-grabbing"
+                  >
+                    <p className="truncate text-[13px] font-medium">
+                      {name}
+                      {node.linkedUserId === userId && <span className="ml-2 text-[10px] uppercase tracking-wider text-[#e7c98f]">You</span>}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openAddRelative(node.id)}
+                        className="rounded-full border border-white/15 px-3 py-1.5 text-[11px] hover:bg-white/10"
+                      >
+                        Add a relative
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!placedNodes.some((placed) => placed.id !== node.id)}
+                        onClick={() => openConnectExisting(node.id)}
+                        className="rounded-full border border-white/15 px-3 py-1.5 text-[11px] hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        Connect to existing
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       {layoutError && (
         <div
           role="alert"
@@ -291,7 +464,12 @@ export default function TreeView({
       <AutoHideTopBar keepOpen={createOpen}>
         <TreeTopBar
           onCreateOpenChange={setCreateOpen}
-          onAddPerson={() => setAddPersonOpen(true)}
+          onAddPerson={() => {
+            setAddPersonConnectedId(null);
+            setAddPersonInitialTab("new");
+            setAddPersonInitialExistingId(null);
+            setAddPersonOpen(true);
+          }}
         />
       </AutoHideTopBar>
 
@@ -300,14 +478,22 @@ export default function TreeView({
         onClose={() => {
           setAddPersonOpen(false);
           setAddPersonConnectedId(null);
+          setAddPersonInitialTab("new");
+          setAddPersonInitialExistingId(null);
         }}
         treeId={treeId}
         nodes={data?.nodes ?? []}
-        defaultConnectedId={addPersonConnectedId ?? selectedId ?? model?.people.find((p) => p.isMe)?.id ?? null}
-        onCreated={async (nodeId) => {
-          pendingFocusRef.current = nodeId;
+        hasYouNode={data?.nodes.some((node) => node.linkedUserId === userId) ?? false}
+        defaultConnectedId={defaultConnectedNodeId}
+        initialTab={addPersonInitialTab}
+        initialExistingNodeId={addPersonInitialExistingId}
+        onCreated={async (nodeId, connected) => {
+          pendingFocusRef.current = connected ? nodeId : null;
           setAddPersonOpen(false);
           setAddPersonConnectedId(null);
+          setAddPersonInitialTab("new");
+          setAddPersonInitialExistingId(null);
+          setUnplacedOpen(!connected);
           try {
             await load();
           } catch (e) {
@@ -369,6 +555,7 @@ export default function TreeView({
           node={selectedNode}
           model={model}
           rels={data?.rels ?? []}
+          supportsDerivedRelationships={data?.supportsDerivedRelationships ?? false}
           relationLabel={relationLabel(model, viewerLabels, selected)}
           profile={profileState}
           onRetryProfile={retryProfile}

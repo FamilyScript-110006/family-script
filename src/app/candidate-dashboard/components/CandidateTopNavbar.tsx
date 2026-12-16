@@ -8,10 +8,12 @@ import { useCandidateNavigation } from "./CandidateNavigationProvider";
 import {
   FiBell,
   FiChevronDown,
+  FiChevronUp,
   FiMessageCircle,
   FiMic,
   FiPlus,
   FiSearch,
+  FiX,
 } from "react-icons/fi";
 
 const FALLBACK_PROFILE_IMAGE =
@@ -25,9 +27,13 @@ export default function CandidateTopNavbar({
   image?: string | null;
 }) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [messagesOpen, setMessagesOpen] = useState(false);
+  const [messagesSeen, setMessagesSeen] = useState(false);
   const { collapsed } = useCandidateNavigation();
   const pathname = usePathname();
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const messagesPanelRef = useRef<HTMLDivElement>(null);
+  const messagesButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!profileOpen) return;
@@ -40,9 +46,34 @@ export default function CandidateTopNavbar({
     return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
   }, [profileOpen]);
 
+  useEffect(() => {
+    if (!messagesOpen) return;
+
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (
+        messagesPanelRef.current?.contains(target) ||
+        messagesButtonRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setMessagesOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMessagesOpen(false);
+    };
+
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [messagesOpen]);
+
   return (
     <header
-      className={`fixed right-0 top-0 z-[950] h-[64px] border-b border-[#241f1a]/8 bg-[#fdfcf8] transition-[left] duration-300 max-sm:left-[72px] ${
+      className={`fixed right-0 top-0 ${messagesOpen || messagesSeen ? "z-[1100]" : "z-[950]"} h-[64px] border-b border-[#241f1a]/8 bg-[#fdfcf8] transition-[left] duration-300 max-sm:left-[72px] ${
         collapsed ? "left-[72px]" : "left-[248px] max-lg:left-[72px]"
       }`}
     >
@@ -69,9 +100,18 @@ export default function CandidateTopNavbar({
         )}
 
         <button
+          ref={messagesButtonRef}
           type="button"
           aria-label="Messages"
-          className="relative inline-flex size-10 shrink-0 items-center justify-center text-[#241f1a] transition-colors hover:text-[#8a2145]"
+          aria-expanded={messagesOpen}
+          aria-controls="candidate-messages-panel"
+          onClick={() => {
+            setMessagesSeen(true);
+            setMessagesOpen((open) => !open);
+          }}
+          className={`relative inline-flex size-10 shrink-0 items-center justify-center transition-colors hover:text-[#8a2145] ${
+            messagesOpen ? "text-[#8a2145]" : "text-[#241f1a]"
+          }`}
         >
           <FiMessageCircle aria-hidden="true" className="size-5" />
         </button>
@@ -125,6 +165,60 @@ export default function CandidateTopNavbar({
           )}
         </div>
       </div>
+
+      {messagesOpen && (
+        <div
+          ref={messagesPanelRef}
+          id="candidate-messages-panel"
+          role="dialog"
+          aria-label="Messages"
+          className="fixed bottom-0 right-6 z-[1100] flex h-[min(520px,calc(100dvh-80px))] w-[360px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-t-xl border border-[#e4d9dc] bg-[#fdfcf8] text-[#241f1a] shadow-[0_8px_40px_rgba(36,31,26,0.22)] max-sm:right-2"
+        >
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#e9e1e3] px-4">
+            <h2 className="futura-medium text-[17px]">Messaging</h2>
+            <button
+              type="button"
+              aria-label="Close messages"
+              onClick={() => setMessagesOpen(false)}
+              className="grid size-9 place-items-center rounded-full text-[#62575b] transition-colors hover:bg-[#f2ecee] hover:text-[#8a2145]"
+            >
+              <FiX aria-hidden="true" className="size-5" />
+            </button>
+          </div>
+          <label className="mx-4 mt-4 flex h-10 shrink-0 items-center gap-2 rounded-full bg-[#f2eef0] px-3 text-[#7b6e72]">
+            <FiSearch aria-hidden="true" className="size-4" />
+            <span className="sr-only">Search messages</span>
+            <input
+              type="search"
+              placeholder="Search messages"
+              className="min-w-0 flex-1 bg-transparent text-sm text-[#241f1a] outline-none placeholder:text-[#92878b]"
+            />
+          </label>
+          <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
+            <span className="mb-3 grid size-12 place-items-center rounded-full bg-[#f3e8ec] text-[#8a2145]">
+              <FiMessageCircle aria-hidden="true" className="size-6" />
+            </span>
+            <p className="futura-medium text-[15px]">No conversations yet</p>
+            <p className="mt-1 text-[13px] leading-5 text-[#756a6e]">
+              Your messages will appear here when you start a conversation.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {!messagesOpen && messagesSeen && (
+        <button
+          type="button"
+          aria-label="Reopen messages"
+          aria-controls="candidate-messages-panel"
+          onClick={() => setMessagesOpen(true)}
+          className="fixed bottom-0 right-6 z-[1100] flex h-10 w-[190px] max-w-[calc(100vw-1rem)] items-center gap-2 rounded-t-xl border border-b-0 border-[#e4d9dc] bg-[#fdfcf8] px-4 text-left text-[#241f1a] shadow-[0_8px_32px_rgba(36,31,26,0.2)] transition-colors hover:bg-[#f7f1f3] max-sm:right-2"
+        >
+          <FiMessageCircle aria-hidden="true" className="size-4 text-[#8a2145]" />
+          <span className="futura-medium flex-1 text-[13px]">Messaging</span>
+          <FiChevronUp aria-hidden="true" className="size-4 text-[#756a6e]" />
+        </button>
+      )}
     </header>
   );
 }

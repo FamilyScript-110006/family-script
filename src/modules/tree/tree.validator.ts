@@ -334,6 +334,8 @@ export interface GraphEdge {
   source: string;
   target: string;
   type: string;
+  label?: string;
+  derived?: boolean;
 }
 
 export interface TreeAnalytics {

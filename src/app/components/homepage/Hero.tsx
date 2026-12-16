@@ -204,14 +204,13 @@ export default function Hero() {
 
         <div ref={logoRef} className="mb-1">
           <img
-            src="/favicon/web-app-manifest-192x192.png"
+            src="/favicon/logo.png"
             alt="Family Script"
             className="
               h-[130px]
               w-[130px]
               object-contain
-              brightness-0
-              invert
+              
             "
           />
         </div>

@@ -237,6 +237,20 @@ export class TreeRepository {
       },
     });
   }
+
+  async findNodesForRelationshipGraph(
+    treeId: string,
+  ): Promise<Pick<TreeNode, "id" | "gender" | "deletedAt" | "linkedUserId">[]> {
+    return this.db.treeNode.findMany({
+      where: { treeId },
+      select: {
+        id: true,
+        gender: true,
+        deletedAt: true,
+        linkedUserId: true,
+      },
+    });
+  }
  
   /**
    * Update a node
