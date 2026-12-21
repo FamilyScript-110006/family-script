@@ -21,6 +21,7 @@ import {
 import type { ApiNode } from "@/lib/tree/types";
 
 import AddPersonDetails from "./AddPersonDetails";
+import NodeLinkInvitationPanel from "./NodeLinkInvitationPanel";
 import ShareTreeInvitationPanel from "./ShareTreeInvitationPanel";
 
 export type ConnectionChoice = {
@@ -406,6 +407,11 @@ export default function AddPersonModal({
   };
 
   const onSkip = () => (partial ? onCreated(progress.current.nodeId!, false) : submit(true));
+  const connectedNode = nodes.find((node) => node.id === connectedId) ?? null;
+  const nodeLinkPlan =
+    connectedId && relation
+      ? { connectedId, relation, subOption }
+      : null;
 
   return (
     <div
@@ -469,7 +475,20 @@ export default function AddPersonModal({
             <h2 id="add-person-title" className="mb-6 mt-3 text-[38px] leading-tight">
               Connect or invite someone.
             </h2>
-            <ShareTreeInvitationPanel treeId={treeId} />
+            <NodeLinkInvitationPanel
+              treeId={treeId}
+              plan={nodeLinkPlan}
+              connectedName={connectedNode ? nameOf(connectedNode) : null}
+              relationText={relationNoun(relation, subOption)}
+            />
+            <details className="mb-7 rounded-2xl border border-white/10 bg-white/[0.025] p-5">
+              <summary className="cursor-pointer text-sm text-soft-ivory/75">
+                Invite a collaborator to this tree instead
+              </summary>
+              <div className="mt-4">
+                <ShareTreeInvitationPanel treeId={treeId} />
+              </div>
+            </details>
             <p className="text-[12px] uppercase tracking-[0.18em] text-soft-ivory/55">In this tree</p>
             <h3 className="mb-6 mt-3 text-[24px] leading-tight">
               Connect someone already in this tree.

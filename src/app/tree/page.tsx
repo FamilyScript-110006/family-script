@@ -23,6 +23,7 @@ export default async function TreePage({
 
   return (
     <TreeView
+      key={state.treeId}
       treeId={state.treeId}
       userId={session.user.id}
       addPersonOnMount={addPersonOnMount}

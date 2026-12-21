@@ -13,8 +13,18 @@ import {
    InvitationAlreadyProcessedError,
    ContributorNotFoundError,
    ContributorAlreadyExistsError,
+   NodeAlreadyLinkedError,
+   TreeNodeNotFoundError,
  } from "./tree.errors";
- import { TreeMemberRole, InvitationStatus } from "@prisma/client";
+ import {
+   InvitationKind,
+   InvitationStatus,
+   SharedTreeAccessLevel,
+   SharedTreeAudience,
+   SharedNodeMatchDecision,
+   TreeMemberRole,
+   TreeType,
+ } from "@prisma/client";
 
 export class TreeRepository {
     constructor(private readonly db: PrismaClient) {}
@@ -27,12 +37,28 @@ export class TreeRepository {
     });
   }
 
+  async findNodesByTrees(treeIds: string[]): Promise<TreeNode[]> {
+    if (treeIds.length === 0) return [];
+    return this.db.treeNode.findMany({
+      where: { treeId: { in: treeIds }, deletedAt: null },
+      orderBy: { createdAt: "asc" },
+    });
+  }
+
   /**
    * Find tree by ID
    */
   async findById(id: string): Promise<Tree | null> {
     return this.db.tree.findUnique({
       where: { id },
+    });
+  }
+
+  async findRelationshipsByTrees(treeIds: string[]): Promise<Relationship[]> {
+    if (treeIds.length === 0) return [];
+    return this.db.relationship.findMany({
+      where: { treeId: { in: treeIds } },
+      orderBy: { createdAt: "desc" },
     });
   }
 
@@ -109,8 +135,41 @@ export class TreeRepository {
     return memberships.map((m) => m.tree);
   }
 
+  async findOwnedFamilyTree(userId: string): Promise<Tree | null> {
+    return this.db.tree.findFirst({
+      where: {
+        ownerId: userId,
+        type: "FAMILY",
+        deletedAt: null,
+        isArchived: false,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  async findInvitationAudience(treeId: string) {
+    const tree = await this.db.tree.findFirst({
+      where: { id: treeId, deletedAt: null, isArchived: false },
+      select: {
+        ownerId: true,
+        members: {
+          select: {
+            user: { select: { id: true, name: true, email: true } },
+          },
+        },
+      },
+    });
+
+    return tree
+      ? {
+          ownerId: tree.ownerId,
+          members: tree.members.map(({ user }) => user),
+        }
+      : null;
+  }
+
   /**
-   * A live tree the user owns or is a member of, or null.
+   * A live tree the user owns, belongs to, or can fully access via a share.
    */
   async findAccessibleById(treeId: string, userId: string): Promise<Tree | null> {
     return this.db.tree.findFirst({
@@ -118,9 +177,106 @@ export class TreeRepository {
         id: treeId,
         deletedAt: null,
         isArchived: false,
-        OR: [{ ownerId: userId }, { members: { some: { userId } } }],
+        OR: [
+          { ownerId: userId },
+          { members: { some: { userId } } },
+          {
+            sharedInvitations: {
+              some: {
+                kind: InvitationKind.NODE_LINK,
+                status: InvitationStatus.ACCEPTED,
+                revokedAt: null,
+                sharedAccessLevel: { in: ["VIEWER_FULL", "EDITOR"] },
+                sharedRecipients: { some: { userId } },
+              },
+            },
+          },
+          {
+            invitations: {
+              some: {
+                kind: InvitationKind.NODE_LINK,
+                status: InvitationStatus.ACCEPTED,
+                hostAccessRevokedAt: null,
+                invitedUserId: userId,
+                role: { in: [TreeMemberRole.VIEWER, TreeMemberRole.EDITOR] },
+              },
+            },
+          },
+        ],
       },
     });
+  }
+
+  async findAccessibleTrees(userId: string): Promise<Tree[]> {
+    return this.db.tree.findMany({
+      where: {
+        type: TreeType.FAMILY,
+        deletedAt: null,
+        isArchived: false,
+        OR: [
+          { ownerId: userId },
+          { members: { some: { userId } } },
+          {
+            sharedInvitations: {
+              some: {
+                kind: InvitationKind.NODE_LINK,
+                status: InvitationStatus.ACCEPTED,
+                revokedAt: null,
+                sharedAccessLevel: { in: ["VIEWER_FULL", "EDITOR"] },
+                sharedRecipients: { some: { userId } },
+              },
+            },
+          },
+          {
+            invitations: {
+              some: {
+                kind: InvitationKind.NODE_LINK,
+                status: InvitationStatus.ACCEPTED,
+                hostAccessRevokedAt: null,
+                invitedUserId: userId,
+                role: { in: [TreeMemberRole.VIEWER, TreeMemberRole.EDITOR] },
+              },
+            },
+          },
+        ],
+      },
+      orderBy: { name: "asc" },
+    });
+  }
+
+  async findSharedAccessLevels(treeId: string, userId: string): Promise<SharedTreeAccessLevel[]> {
+    const invitations = await this.db.invitation.findMany({
+      where: {
+        sourceTreeId: treeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        revokedAt: null,
+        sharedRecipients: { some: { userId } },
+        sharedAccessLevel: { in: ["VIEWER_FULL", "EDITOR"] },
+      },
+      select: { sharedAccessLevel: true },
+    });
+    return invitations.flatMap((invitation) =>
+      invitation.sharedAccessLevel ? [invitation.sharedAccessLevel] : [],
+    );
+  }
+
+  async findNodeLinkHostAccessRoles(
+    treeId: string,
+    userId: string,
+  ): Promise<TreeMemberRole[]> {
+    const invitations = await this.db.invitation.findMany({
+      where: {
+        treeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        hostAccessRevokedAt: null,
+        invitedUserId: userId,
+        role: { in: [TreeMemberRole.VIEWER, TreeMemberRole.EDITOR] },
+      },
+      select: { role: true },
+    });
+    return invitations.map(({ role }) => role);
   }
 
   /**
@@ -468,16 +624,19 @@ export class TreeRepository {
       role: Prisma.InvitationCreateInput["role"];
       token: string;
       expiresAt: Date;
+      kind?: InvitationKind;
+      connectedNodeId?: string;
+      connectionRelation?: string;
+      connectionSubOption?: string | null;
+      sourceTreeId?: string;
+      sourceNodeId?: string;
     }
   ): Promise<Invitation> {
-    const { invitedUserId, ...invitationData } = data;
-
     return this.db.invitation.create({
       data: {
-        ...invitationData,
-        invitedUser: invitedUserId ? { connect: { id: invitedUserId } } : undefined,
-        tree: { connect: { id: treeId } },
-        invitedBy: { connect: { id: invitedById } },
+        ...data,
+        treeId,
+        invitedById,
       },
     });
   }
@@ -491,6 +650,7 @@ export class TreeRepository {
     return this.db.invitation.findFirst({
       where: {
         treeId,
+        kind: InvitationKind.TREE_MEMBER,
         status: InvitationStatus.PENDING,
         expiresAt: { gt: now },
         OR: [
@@ -505,6 +665,260 @@ export class TreeRepository {
   async findInvitationByToken(token: string): Promise<Invitation | null> {
     return this.db.invitation.findUnique({
       where: { token },
+    });
+  }
+
+  async findInvitationDetailsByToken(token: string) {
+    return this.db.invitation.findUnique({
+      where: { token },
+      include: {
+        tree: { select: { id: true, name: true } },
+        invitedBy: { select: { id: true, name: true } },
+        connectedNode: { select: { id: true, displayName: true, firstName: true, lastName: true } },
+        sharedRecipients: {
+          include: { user: { select: { id: true, name: true, email: true } } },
+        },
+      },
+    });
+  }
+
+  async findPendingNodeLinkInvitation(treeId: string, invitedUserId: string) {
+    return this.db.invitation.findFirst({
+      where: {
+        treeId,
+        invitedUserId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.PENDING,
+        expiresAt: { gt: new Date() },
+      },
+      select: { id: true },
+    });
+  }
+
+  async findPendingInvitationsForUser(userId: string, email: string, now: Date) {
+    return this.db.invitation.findMany({
+      where: {
+        status: InvitationStatus.PENDING,
+        expiresAt: { gt: now },
+        OR: [
+          { invitedUserId: userId },
+          {
+            invitedUserId: null,
+            email: { equals: email, mode: "insensitive" },
+          },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+      take: 25,
+      select: {
+        id: true,
+        token: true,
+        kind: true,
+        connectionRelation: true,
+        connectionSubOption: true,
+        createdAt: true,
+        expiresAt: true,
+        tree: { select: { name: true } },
+        invitedBy: { select: { name: true } },
+        connectedNode: {
+          select: { displayName: true, firstName: true, lastName: true },
+        },
+      },
+    });
+  }
+
+  async findNodeLinkInvitationForRecipient(invitationId: string, userId: string) {
+    return this.db.invitation.findFirst({
+      where: {
+        id: invitationId,
+        kind: InvitationKind.NODE_LINK,
+        invitedUserId: userId,
+      },
+      select: { id: true, sourceTreeId: true, linkedNodeId: true },
+    });
+  }
+
+  async findNodeLinkInvitationForRevoke(invitationId: string, sourceTreeId: string) {
+    return this.db.invitation.findFirst({
+      where: {
+        id: invitationId,
+        sourceTreeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        revokedAt: null,
+      },
+      select: { id: true },
+    });
+  }
+
+  async findNodeLinkHostShares(treeId: string) {
+    return this.db.invitation.findMany({
+      where: {
+        treeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        hostAccessRevokedAt: null,
+        invitedUserId: { not: null },
+        role: { in: [TreeMemberRole.VIEWER, TreeMemberRole.EDITOR] },
+      },
+      orderBy: { acceptedAt: "desc" },
+      include: {
+        invitedUser: { select: { id: true, name: true } },
+        linkedNode: { select: { displayName: true, firstName: true, lastName: true } },
+      },
+    });
+  }
+
+  async listPendingNodeLinkInvitations(treeId: string, invitedById: string, now: Date) {
+    return this.db.invitation.findMany({
+      where: {
+        treeId,
+        invitedById,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.PENDING,
+        expiresAt: { gt: now },
+      },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        connectionRelation: true,
+        invitedUser: { select: { name: true } },
+        connectedNode: { select: { displayName: true, firstName: true, lastName: true } },
+        expiresAt: true,
+      },
+    });
+  }
+
+  async findNodeLinkInvitationForHostRevoke(invitationId: string, treeId: string) {
+    return this.db.invitation.findFirst({
+      where: {
+        id: invitationId,
+        treeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        hostAccessRevokedAt: null,
+      },
+      select: { id: true },
+    });
+  }
+
+  async findSharedNodeLink(treeId: string, userId: string) {
+    return this.db.invitation.findFirst({
+      where: {
+        treeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        revokedAt: null,
+        sharedRecipients: { some: { userId } },
+      },
+      include: {
+        sourceTree: { select: { id: true, name: true, ownerId: true, type: true } },
+        sourceNode: true,
+        linkedNode: true,
+        sharedRecipients: { select: { userId: true } },
+      },
+    });
+  }
+
+  async findNodeLinkInvitationsByHostTree(treeId: string, userId: string) {
+    return this.db.invitation.findMany({
+      where: {
+        treeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        revokedAt: null,
+        sharedRecipients: { some: { userId } },
+      },
+      include: {
+        sourceTree: { select: { id: true, name: true, ownerId: true, type: true } },
+        sourceNode: true,
+        linkedNode: true,
+      },
+    });
+  }
+
+  async findSharedNodeMatchDecisions(invitationIds: string[]) {
+    if (invitationIds.length === 0) return [];
+    return this.db.sharedNodeMatch.findMany({
+      where: { invitationId: { in: invitationIds } },
+      select: {
+        invitationId: true,
+        sourceNodeId: true,
+        targetNodeId: true,
+        decision: true,
+      },
+    });
+  }
+
+  async findNodeLinkInvitationForMatch(
+    treeId: string,
+    userId: string,
+    invitationId: string,
+  ) {
+    return this.db.invitation.findFirst({
+      where: {
+        id: invitationId,
+        treeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        revokedAt: null,
+        sharedRecipients: { some: { userId } },
+      },
+      select: { id: true, sourceTreeId: true, sourceNodeId: true },
+    });
+  }
+
+  async upsertSharedNodeMatch(input: {
+    invitationId: string;
+    sourceNodeId: string;
+    targetNodeId: string | null;
+    decision: SharedNodeMatchDecision;
+    reviewedById: string;
+  }) {
+    return this.db.sharedNodeMatch.upsert({
+      where: {
+        invitationId_sourceNodeId: {
+          invitationId: input.invitationId,
+          sourceNodeId: input.sourceNodeId,
+        },
+      },
+      create: input,
+      update: {
+        targetNodeId: input.targetNodeId,
+        decision: input.decision,
+        reviewedById: input.reviewedById,
+      },
+    });
+  }
+
+  async findNodeLinkInvitationsBySourceTree(sourceTreeId: string) {
+    return this.db.invitation.findMany({
+      where: {
+        sourceTreeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        revokedAt: null,
+      },
+      select: { id: true, treeId: true, invitedUserId: true, linkedNodeId: true },
+    });
+  }
+
+  async listNodeLinkSharesForSourceTree(sourceTreeId: string) {
+    return this.db.invitation.findMany({
+      where: {
+        sourceTreeId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        revokedAt: null,
+      },
+      orderBy: { acceptedAt: "desc" },
+      include: {
+        tree: { select: { id: true, name: true } },
+        linkedNode: { select: { displayName: true, firstName: true, lastName: true } },
+        sharedRecipients: {
+          include: { user: { select: { id: true, name: true } } },
+        },
+      },
     });
   }
  
@@ -553,6 +967,139 @@ export class TreeRepository {
           role: input.role,
         },
       });
+    });
+  }
+
+  async acceptNodeLinkInvitationTransaction(input: {
+    invitationId: string;
+    hostTreeId: string;
+    connectedNodeId: string;
+    sourceTreeId: string;
+    sourceNodeId: string;
+    inviterId: string;
+    userId: string;
+    email: string;
+    profileName: string;
+    relationship: {
+      sourceNodeId: string;
+      targetNodeId: string;
+      type: Prisma.RelationshipUncheckedCreateInput["type"];
+      status?: Prisma.RelationshipUncheckedCreateInput["status"];
+    };
+    accessLevel: SharedTreeAccessLevel;
+    maxGenerationDepth: number | null;
+    audience: SharedTreeAudience;
+    recipientIds: string[];
+    now: Date;
+  }) {
+    return this.db.$transaction(async (tx) => {
+      const claimed = await tx.invitation.updateMany({
+        where: {
+          id: input.invitationId,
+          treeId: input.hostTreeId,
+          sourceTreeId: input.sourceTreeId,
+          invitedUserId: input.userId,
+          status: InvitationStatus.PENDING,
+          expiresAt: { gt: input.now },
+        },
+        data: {
+          status: InvitationStatus.ACCEPTED,
+          acceptedAt: input.now,
+        },
+      });
+
+      if (claimed.count !== 1) return null;
+
+      const [anchor, sourceNode, existingLink] = await Promise.all([
+        tx.treeNode.findFirst({
+          where: { id: input.connectedNodeId, treeId: input.hostTreeId, deletedAt: null },
+          select: { id: true },
+        }),
+        tx.treeNode.findFirst({
+          where: {
+            id: input.sourceNodeId,
+            treeId: input.sourceTreeId,
+            linkedUserId: input.userId,
+            deletedAt: null,
+          },
+          select: { id: true },
+        }),
+        tx.treeNode.findFirst({
+          where: { treeId: input.hostTreeId, linkedUserId: input.userId, deletedAt: null },
+          select: { id: true },
+        }),
+      ]);
+
+      if (!anchor || !sourceNode) throw new TreeNodeNotFoundError();
+      if (existingLink) throw new NodeAlreadyLinkedError();
+
+      const nameParts = input.profileName.trim().split(/\s+/);
+      const linkedNode = await tx.treeNode.create({
+        data: {
+          treeId: input.hostTreeId,
+          linkedUserId: input.userId,
+          firstName: nameParts[0] || "Family member",
+          lastName: nameParts.length > 1 ? nameParts.slice(1).join(" ") : null,
+          displayName: input.profileName.trim(),
+        },
+      });
+
+      await tx.relationship.create({
+        data: {
+          treeId: input.hostTreeId,
+          createdById: input.inviterId,
+          sourceNodeId:
+            input.relationship.sourceNodeId === input.connectedNodeId
+              ? input.connectedNodeId
+              : linkedNode.id,
+          targetNodeId:
+            input.relationship.targetNodeId === input.connectedNodeId
+              ? input.connectedNodeId
+              : linkedNode.id,
+          type: input.relationship.type,
+          status: input.relationship.status,
+        },
+      });
+
+      return tx.invitation.update({
+        where: { id: input.invitationId },
+        data: {
+          linkedNodeId: linkedNode.id,
+          sharedAccessLevel: input.accessLevel,
+          maxGenerationDepth: input.maxGenerationDepth,
+          sharedAudience: input.audience,
+          sharedRecipients: {
+            create: input.recipientIds.map((userId) => ({ userId })),
+          },
+        },
+        include: { sharedRecipients: { select: { userId: true } } },
+      });
+    });
+  }
+
+  async revokeNodeLinkInvitation(invitationId: string, now: Date) {
+    return this.db.invitation.update({
+      where: {
+        id: invitationId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt: now,
+      },
+    });
+  }
+
+  async revokeNodeLinkHostAccess(invitationId: string, now: Date) {
+    return this.db.invitation.update({
+      where: {
+        id: invitationId,
+        kind: InvitationKind.NODE_LINK,
+        status: InvitationStatus.ACCEPTED,
+        hostAccessRevokedAt: null,
+      },
+      data: { hostAccessRevokedAt: now },
     });
   }
 

@@ -89,6 +89,7 @@ export default function ProfilePanel({
   onToggleExpanded,
 }: Props) {
   const uid = useId();
+  const readOnly = Boolean(node?.isSharedNode || node?.isSharedRoot);
   const panelRef = useRef<HTMLElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -194,7 +195,7 @@ export default function ProfilePanel({
 
   const saveDetails = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!node) return;
+    if (!node || readOnly) return;
     setSaving(true); setActionError(null);
     try {
       const firstName = (draft.firstName ?? "").trim();
@@ -248,7 +249,7 @@ export default function ProfilePanel({
   };
 
   const deletePerson = async () => {
-    if (!node || !window.confirm(`Delete ${person.name} from this family tree? This will remove this person from the visible tree.`)) return;
+    if (readOnly || !node || !window.confirm(`Delete ${person.name} from this family tree? This will remove this person from the visible tree.`)) return;
     setDeleting(true); setActionError(null);
     try {
       const response = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}`, { method: "DELETE", credentials: "same-origin" });
@@ -307,7 +308,7 @@ export default function ProfilePanel({
   };
 
   const saveOverviewField = async (field: OverviewField, value: string) => {
-    if (!node) throw new Error("This person cannot be edited right now.");
+    if (!node || readOnly) throw new Error("This person cannot be edited right now.");
 
     const isFamilyField =
       field === "currentLocation" || field === "marriageDate" || field === "nativePlace";
@@ -359,6 +360,7 @@ export default function ProfilePanel({
     model,
     rels,
     profile,
+    readOnly,
     onRetryProfile,
     onEdit: () => {
       setEditing(true);
@@ -446,7 +448,7 @@ export default function ProfilePanel({
         <span aria-hidden>×</span>
       </button>
 
-      {node && (
+      {node && !readOnly && (
         <div className="absolute right-16 top-4 z-20">
           <button type="button" aria-label="Person actions" aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)} className={`grid h-10 w-10 place-items-center rounded-full bg-black/35 text-xl hover:bg-black/55 ${focusRing}`}>⋯</button>
           {menuOpen && <div className="absolute right-0 mt-2 w-44 overflow-hidden rounded-xl border border-white/15 bg-[#24101b] py-1 shadow-xl">
@@ -491,7 +493,7 @@ export default function ProfilePanel({
           {expanded ? "Collapse" : "Expand profile \u2197"}
         </button>
 
-        {node && (
+        {node && !readOnly && (
           <div className="absolute left-4 top-14 z-10 flex max-w-[60%] flex-col items-start gap-1.5">
             <button
               type="button"
@@ -565,13 +567,15 @@ export default function ProfilePanel({
         >
           Call
         </button>
-        <button
-          type="button"
-          onClick={onAddRelative}
-          className={`futura-medium py-3 text-[12px] transition-colors hover:bg-white/5 ${focusRing} focus-visible:-outline-offset-2`}
-        >
-          Add relative
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={onAddRelative}
+            className={`futura-medium py-3 text-[12px] transition-colors hover:bg-white/5 ${focusRing} focus-visible:-outline-offset-2`}
+          >
+            Add relative
+          </button>
+        )}
         <button
           type="button"
           onClick={onFocusInTree}
@@ -628,6 +632,21 @@ export default function ProfilePanel({
         }`}
       >
         <div className={expanded ? "max-w-[900px]" : ""}>
+          {readOnly && (
+            <p className="mb-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-soft-ivory/70">
+              {node?.isSharedRoot
+                ? "This linked profile is read-only. Its name is the snapshot captured when the link was approved."
+                : "This profile is shared read-only from another family tree."}
+              {node?.sourceTreeId && node.sharedAccessLevel !== "VIEWER_LIMITED" && (
+                <a
+                  href={`/tree?treeId=${encodeURIComponent(node.sourceTreeId)}`}
+                  className="ml-2 underline underline-offset-2"
+                >
+                  Open shared tree
+                </a>
+              )}
+            </p>
+          )}
           {actionError && <p role="alert" className="mb-4 rounded-lg border border-[#b4506f]/50 bg-[#5a1b3a]/25 px-3 py-2 text-sm text-[#f0a3b8]">{actionError}</p>}
           {editing ? (
             <form onSubmit={saveDetails} className="space-y-4">
@@ -695,16 +714,7 @@ export default function ProfilePanel({
           {tab === "timeline" && <TimelineTab {...ctx} />}
           {tab === "health" && <HealthTab {...ctx} />}
           {tab === "birthplace" && <BirthplaceTab {...ctx} />}
-          {tab === "connections" && (
-            <ConnectionsTab
-              treeId={treeId}
-              person={person}
-              model={model}
-              rels={rels}
-              onChanged={onRelationshipsChanged}
-              supportsDerivedRelationships={supportsDerivedRelationships}
-            />
-          )}
+          {tab === "connections" && <ConnectionsTab treeId={treeId} person={person} model={model} rels={rels} onChanged={onRelationshipsChanged} readOnly={readOnly} supportsDerivedRelationships={supportsDerivedRelationships} />}
           {COMING_SOON[tab] && tab !== "connections" && <ComingSoonTab {...COMING_SOON[tab]!} />}
           </>}
         </div>

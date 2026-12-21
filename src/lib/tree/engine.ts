@@ -146,21 +146,20 @@ export class TreeEngine {
   async init() {
     // work on our own copy so moving nodes never edits the caller's model
     this.model = { ...this.model, people: this.model.people.map((p) => ({ ...p })) };
-    await this.app.init({
-      resizeTo: this.host,
-      backgroundAlpha: 0,
-      antialias: true,
-      resolution: window.devicePixelRatio || 1,
-      autoDensity: true,
-    });
+    const fontReady = document.fonts?.load(`500 12px Futura`).catch(() => undefined);
+    await Promise.all([
+      this.app.init({
+        resizeTo: this.host,
+        backgroundAlpha: 0,
+        antialias: true,
+        resolution: window.devicePixelRatio || 1,
+        autoDensity: true,
+      }),
+      fontReady,
+    ]);
     if (this.destroyed) {
       this.app.destroy(true);
       return;
-    }
-    try {
-      await document.fonts?.load(`500 12px Futura`);
-    } catch {
-      /* fall back to Arial */
     }
 
     this.host.appendChild(this.app.canvas);

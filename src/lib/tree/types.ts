@@ -20,6 +20,11 @@ export type ApiNode = {
   occupation?: string | null;
   bloodGroup?: string | null;
   updatedAt?: string;
+  isSharedNode?: boolean;
+  isSharedRoot?: boolean;
+  sourceTreeId?: string;
+  sourceNodeId?: string;
+  sharedAccessLevel?: "VIEWER_FULL" | "VIEWER_LIMITED" | "EDITOR";
 };
 
 export type ApiRelationship = {

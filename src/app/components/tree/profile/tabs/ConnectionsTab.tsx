@@ -13,6 +13,7 @@ type Props = {
   rels: ApiRelationship[];
   onChanged: () => void;
   supportsDerivedRelationships: boolean;
+  readOnly: boolean;
 };
 
 const TYPES = [
@@ -62,7 +63,7 @@ export default function ConnectionsTab({
   person,
   model,
   rels,
-  onChanged,
+  onChanged, readOnly,
   supportsDerivedRelationships,
 }: Props) {
   const [adding, setAdding] = useState(false);
@@ -238,7 +239,7 @@ export default function ConnectionsTab({
         <h3 className="futura-medium text-[12px] uppercase tracking-[0.22em] text-soft-ivory/55">Connections</h3>
         <p className="futura-light mt-1 text-[13px] text-soft-ivory/55">A person can have several relationships at once.</p>
       </div>
-      <button type="button" className={button} onClick={() => { resetForm(); setAdding(true); }}>+ Add relationship</button>
+      {!readOnly && <button type="button" className={button} onClick={() => { resetForm(); setAdding(true); }}>+ Add relationship</button>}
     </div>
 
     {related.length === 0 &&
@@ -263,12 +264,12 @@ export default function ConnectionsTab({
               {r.status ? ` · ${r.status.toLowerCase()}` : ""}
             </p>
           </div>
-          <div className="flex shrink-0 gap-2">
+          {!readOnly && <div className="flex shrink-0 gap-2">
             <button type="button" className={button} onClick={() => beginEdit(r)}>Edit</button>
             <button type="button" className={`${button} text-[#e5a0b4]`} disabled={busy} onClick={() => void remove(r)}>Remove</button>
-          </div>
+          </div>}
         </div>
-        {editing === r.id && <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
+        {editing === r.id && !readOnly && <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
           <p className="text-[12px] text-soft-ivory/60">Edit dates and notes. To change the people or relationship type, remove this connection and add the corrected one.</p>
           <div className="grid grid-cols-2 gap-3">
             <label className="text-[12px] text-soft-ivory/65">Start date<input className={field} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} /></label>

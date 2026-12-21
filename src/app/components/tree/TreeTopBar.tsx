@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 
 type Props = {
+  treeId: string;
   /** Reports dropdown open/closed so AutoHideTopBar can keep the bar visible. */
   onCreateOpenChange?: (open: boolean) => void;
   onAddPerson?: () => void;
@@ -12,6 +14,13 @@ type Props = {
   onScheduleCall?: () => void;
 };
 
+type AccessibleTree = {
+  id: string;
+  name: string;
+  type: string;
+  isOwned: boolean;
+};
+
 const icon = (d: ReactNode) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     {d}
@@ -19,6 +28,7 @@ const icon = (d: ReactNode) => (
 );
 
 export default function TreeTopBar({
+  treeId,
   onCreateOpenChange,
   onAddPerson,
   onRecordScript,
@@ -26,10 +36,43 @@ export default function TreeTopBar({
   onUploadPhotos,
   onScheduleCall,
 }: Props) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [trees, setTrees] = useState<AccessibleTree[]>([]);
+  const [treeError, setTreeError] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/trees/accessible", { credentials: "same-origin" })
+      .then(async (response) => {
+        const json = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(json?.message ?? "Could not load accessible trees.");
+        }
+        const data = json?.data;
+        if (!Array.isArray(data)) throw new Error("Accessible tree list is unavailable.");
+        return data as AccessibleTree[];
+      })
+      .then((data) => {
+        if (active) {
+          setTrees(data);
+          setTreeError("");
+        }
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setTreeError(
+            caught instanceof Error ? caught.message : "Could not load accessible trees.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const setMenu = (v: boolean, returnFocus = false) => {
     setOpen(v);
@@ -97,7 +140,27 @@ export default function TreeTopBar({
   ];
 
   return (
-    <div className="mx-auto flex w-full max-w-[950px] items-center gap-4 rounded-b-3xl bg-[#d9d4d6]/90 px-6 py-3 backdrop-blur-md">
+    <div className="mx-auto flex w-full max-w-[950px] items-center gap-2 rounded-b-3xl bg-[#d9d4d6]/90 px-3 py-3 backdrop-blur-md sm:gap-4 sm:px-6">
+      <label className="sr-only" htmlFor="tree-switcher">Switch family tree</label>
+      {trees.length > 1 ? (
+        <select
+          id="tree-switcher"
+          value={treeId}
+          onChange={(event) => {
+            router.push(`/tree?treeId=${encodeURIComponent(event.target.value)}`);
+          }}
+          className="h-11 w-[88px] truncate rounded-full border border-[#4a1230]/15 bg-white/95 px-2 text-xs text-[#3a0f26] outline-none focus-visible:ring-2 focus-visible:ring-[#7b163c] sm:w-auto sm:max-w-[180px] sm:px-3 sm:text-sm"
+        >
+          {trees.map((tree) => (
+            <option key={tree.id} value={tree.id}>
+              {tree.name} · {tree.isOwned ? "My tree" : "Shared"}
+            </option>
+          ))}
+        </select>
+      ) : treeError ? (
+        <span role="alert" className="max-w-36 text-xs text-[#7b163c]">{treeError}</span>
+      ) : null}
+
       {/* search */}
       <div className="flex h-11 flex-1 items-center gap-3 rounded-full bg-white/95 px-4 text-[#3a0f26]">
         {icon(<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>)}

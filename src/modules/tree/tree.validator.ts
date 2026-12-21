@@ -272,9 +272,12 @@ export type UpdateTribeProfileSchema = z.infer<typeof updateTribeProfileSchema>;
 /**
  * Invite Contributor
  */
+// App user IDs may be legacy CUIDs or IDs originating from Neon Auth.
+const appUserIdSchema = z.string().min(1).max(255);
+
 export const inviteContributorSchema = z.object({
   email: z.email().trim().optional(),
-  invitedUserId: z.cuid().optional(),
+  invitedUserId: appUserIdSchema.optional(),
   role: z
     .nativeEnum(TreeMemberRole)
     .refine((role) => role !== TreeMemberRole.OWNER, "You cannot invite someone as the tree owner.")
@@ -285,6 +288,68 @@ export const inviteContributorSchema = z.object({
     ({ email, invitedUserId }) => Boolean(email) !== Boolean(invitedUserId),
     "Provide either an email address or an existing FamilyScript user.",
   );
+
+export const inviteNodeLinkSchema = z
+  .object({
+    email: z.email().trim().optional(),
+    invitedUserId: appUserIdSchema.optional(),
+    connectedNodeId: z.cuid(),
+    relation: z.enum(["parent", "partner", "sibling"]),
+    subOption: z.string().nullable(),
+    role: z.enum(["VIEWER", "EDITOR"]).default("VIEWER"),
+  })
+  .strict()
+  .refine(
+    ({ email, invitedUserId }) => Boolean(email) !== Boolean(invitedUserId),
+    "Provide either an email address or an existing FamilyScript user.",
+  )
+  .superRefine(({ relation, subOption }, ctx) => {
+    const valid =
+      (relation === "parent" && (subOption === "parent" || subOption === "child")) ||
+      (relation === "partner" &&
+        (subOption === "married" || subOption === "partnered" || subOption === "former")) ||
+      (relation === "sibling" && subOption === null);
+
+    if (!valid) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Choose a valid relationship.",
+        path: ["subOption"],
+      });
+    }
+  });
+
+export const sharedNodeMatchDecisionSchema = z
+  .object({
+    invitationId: z.cuid(),
+    sourceNodeId: z.cuid(),
+    targetNodeId: z.cuid().nullable(),
+  })
+  .strict();
+
+export const acceptNodeLinkInvitationSchema = z
+  .object({
+    accessLevel: z.enum(["VIEWER_FULL", "VIEWER_LIMITED", "EDITOR"]),
+    audience: z.enum(["REQUESTER", "SELECTED", "CURRENT_MEMBERS"]),
+    maxGenerationDepth: z.number().int().min(0).max(10).optional(),
+    recipientIds: z.array(appUserIdSchema).max(500).default([]),
+  })
+  .superRefine(({ accessLevel, audience, maxGenerationDepth, recipientIds }, ctx) => {
+    if (accessLevel === "VIEWER_LIMITED" && maxGenerationDepth === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Choose the maximum generation depth.",
+        path: ["maxGenerationDepth"],
+      });
+    }
+    if (audience === "SELECTED" && recipientIds.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Choose at least one recipient.",
+        path: ["recipientIds"],
+      });
+    }
+  });
  
 /**
  * Accept Invitation — token comes from the URL, not the body

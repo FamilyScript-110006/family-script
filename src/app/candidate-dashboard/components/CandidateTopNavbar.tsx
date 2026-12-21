@@ -6,7 +6,6 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useCandidateNavigation } from "./CandidateNavigationProvider";
 import {
-  FiBell,
   FiChevronDown,
   FiChevronUp,
   FiMessageCircle,
@@ -15,6 +14,7 @@ import {
   FiSearch,
   FiX,
 } from "react-icons/fi";
+import InvitationInboxButton from "./InvitationInboxButton";
 
 const FALLBACK_PROFILE_IMAGE =
   "https://picsum.photos/seed/family-script-profile/96/96";
@@ -116,14 +116,7 @@ export default function CandidateTopNavbar({
           <FiMessageCircle aria-hidden="true" className="size-5" />
         </button>
 
-        <button
-          type="button"
-          aria-label="Notifications"
-          className="relative inline-flex size-10 shrink-0 items-center justify-center text-[#241f1a] transition-colors hover:text-[#8a2145]"
-        >
-          <FiBell aria-hidden="true" className="size-5" />
-          <span className="absolute right-1.5 top-1.5 size-2 rounded-full border border-[#fdfcf8] bg-[#8a2145]" />
-        </button>
+        <InvitationInboxButton />
 
         <div ref={profileMenuRef} className="relative">
           <button

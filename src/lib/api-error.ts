@@ -2,6 +2,7 @@ import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
 import {
   InsufficientPermissionsError,
+  InvitationAlreadyPendingError,
   InvitationEmailDeliveryError,
 } from "@/modules/tree/tree.errors";
 import { errorResponse } from "./api-response";
@@ -12,6 +13,10 @@ import { errorResponse } from "./api-response";
  * and HTTP status codes.
  */
 export function handleApiError(error: unknown) {
+  if (error instanceof InvitationAlreadyPendingError && error.invitationId) {
+    return errorResponse(error.message, 409, { invitationId: error.invitationId });
+  }
+
   if (error instanceof InvitationEmailDeliveryError) {
     return errorResponse(error.message, 502, { invitationId: error.invitationId });
   }
@@ -45,6 +50,7 @@ export function handleApiError(error: unknown) {
     switch (error.name) {
       // ── 403 Forbidden — caller is authenticated but not allowed ──
       case "InsufficientPermissionsError":
+      case "TreeAccessDeniedError":
         return errorResponse(error.message, 403);
  
       // ── 404 Not Found ──
@@ -60,6 +66,7 @@ export function handleApiError(error: unknown) {
       case "TreeAlreadyExistsError":
       case "RelationshipAlreadyExistsError":
       case "ContributorAlreadyExistsError":
+      case "NodeAlreadyLinkedError":
       case "InvitationAlreadyPendingError":
         return errorResponse(error.message, 409);
  

@@ -14,6 +14,7 @@ type TreeInvitationEmailInput = {
   inviterName: string;
   treeName: string;
   role: string;
+  kind?: "TREE_MEMBER" | "NODE_LINK";
   invitationUrl: string;
   expiresAt: Date;
 };
@@ -330,6 +331,7 @@ export async function sendPasswordResetEmail(input: PasswordResetEmailInput) {
 }
 
 function buildTreeInvitationMessage(input: TreeInvitationEmailInput) {
+  const isNodeLink = input.kind === "NODE_LINK";
   const role = input.role.toLowerCase();
   const expiry = input.expiresAt.toLocaleDateString("en-US", {
     dateStyle: "long",
@@ -341,10 +343,16 @@ function buildTreeInvitationMessage(input: TreeInvitationEmailInput) {
   const safeInvitationUrl = escapeHtml(input.invitationUrl);
 
   const text = [
-    `${input.inviterName} invited you to join a FamilyScript tree`,
+    isNodeLink
+      ? `${input.inviterName} invited you to link your profile to a FamilyScript tree`
+      : `${input.inviterName} invited you to join a FamilyScript tree`,
     "",
-    `${input.inviterName} invited you to collaborate on "${input.treeName}" as a ${role}.`,
-    "Sign in to FamilyScript to review and accept this invitation.",
+    isNodeLink
+      ? `${input.inviterName} invited you to appear as a person in "${input.treeName}". Review the request and choose whether to share your tree, what access to grant, and who can see it.`
+      : `${input.inviterName} invited you to collaborate on "${input.treeName}" as a ${role}.`,
+    isNodeLink
+      ? "Sign in to FamilyScript to review the request and choose whether to approve it."
+      : "Sign in to FamilyScript to review and accept this invitation.",
     "",
     input.invitationUrl,
     "",
@@ -359,9 +367,9 @@ function buildTreeInvitationMessage(input: TreeInvitationEmailInput) {
 <body style="margin:0;padding:32px 16px;background:#F7F4ED;font-family:Arial,Helvetica,sans-serif;color:#30271F;">
   <main style="max-width:560px;margin:0 auto;padding:36px 32px;background:#FFFEFA;border:1px solid #DED3BC;">
     <p style="margin:0 0 12px;color:#8F2548;font-size:12px;letter-spacing:2px;text-transform:uppercase;">FamilyScript invitation</p>
-    <h1 style="margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:400;">You’re invited to collaborate</h1>
-    <p style="font-size:16px;line-height:1.6;"><strong>${safeInviterName}</strong> invited you to join <strong>${safeTreeName}</strong> as a ${safeRole}.</p>
-    <p style="font-size:14px;line-height:1.6;">Sign in to review and accept the invitation. Accepting grants access to this tree; it does not merge or copy tree data.</p>
+    <h1 style="margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:400;">${isNodeLink ? "Review a profile link request" : "You’re invited to collaborate"}</h1>
+    <p style="font-size:16px;line-height:1.6;"><strong>${safeInviterName}</strong> ${isNodeLink ? `invited you to appear in <strong>${safeTreeName}</strong>.` : `invited you to join <strong>${safeTreeName}</strong> as a ${safeRole}.`}</p>
+    <p style="font-size:14px;line-height:1.6;">${isNodeLink ? "Review the request and choose whether to share your tree, what access to grant, and who may see it. Nothing is shared until you approve." : "Sign in to review and accept the invitation. Accepting grants access to this tree; it does not merge or copy tree data."}</p>
     <p style="margin:28px 0;">
       <a href="${safeInvitationUrl}" style="display:inline-block;padding:13px 22px;background:#6F1738;color:#fff;text-decoration:none;">Review invitation</a>
     </p>
@@ -379,7 +387,9 @@ export async function sendTreeInvitationEmail(input: TreeInvitationEmailInput) {
   await sendRawEmail(
     buildRawEmail({
       email: input.email,
-      subject: `${input.inviterName} invited you to a FamilyScript tree`,
+      subject: input.kind === "NODE_LINK"
+        ? `${input.inviterName} requested a FamilyScript profile link`
+        : `${input.inviterName} invited you to a FamilyScript tree`,
       text,
       html,
     }),

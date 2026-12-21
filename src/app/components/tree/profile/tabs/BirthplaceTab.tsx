@@ -5,6 +5,7 @@ const NOT_ADDED = "Not added";
 export default function BirthplaceTab({
   node,
   profile,
+  readOnly,
   onRetryProfile,
   onEdit,
 }: TabContext) {
@@ -14,7 +15,7 @@ export default function BirthplaceTab({
 
   return (
     <div>
-      {node && (
+      {node && !readOnly && (
         <div className="mb-5 flex justify-end">
           <ProfileEditButton label="Edit birthplace" onClick={onEdit} disabled={!canEdit} />
         </div>
