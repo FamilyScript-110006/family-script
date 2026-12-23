@@ -1,2 +1,2 @@
 ALTER TYPE "RelationshipType" ADD VALUE 'OTHER';
-ALTER TABLE "Relationship" ADD COLUMN "label" VARCHAR(100);
+ALTER TABLE "relationships" ADD COLUMN "label" VARCHAR(100);

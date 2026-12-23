@@ -80,14 +80,6 @@ export default function CandidateSidebar() {
           );
         })}
       </nav>
-
-      <button
-        type="button"
-        className="futura-medium mx-5 mb-6 mt-auto h-10 rounded-lg bg-[#6d2940] px-3 text-xs text-white/95 transition-colors hover:bg-[#7b3048] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white max-lg:mx-2 max-lg:px-1 max-sm:mb-4"
-      >
-        <span className={collapsed ? "hidden" : "max-lg:hidden"}>Manage cookies or opt out</span>
-        <span className={collapsed ? "inline" : "hidden max-lg:inline"}>Cookies</span>
-      </button>
     </aside>
   );
 }

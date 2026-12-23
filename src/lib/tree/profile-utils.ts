@@ -113,7 +113,8 @@ export function ancestorSide(model: TreeModel, personId: string): "Maternal" | "
 
   for (const parentId of model.parentsOf.get(model.meId) ?? []) {
     const g = gender.get(parentId);
-    const side = g === "FEMALE" ? "Maternal" : g === "MALE" ? "Paternal" : null;
+    const side = parentId === model.motherId ? "Maternal" : parentId === model.fatherId ? "Paternal"
+      : g === "FEMALE" ? "Maternal" : g === "MALE" ? "Paternal" : null;
     if (!side || parentId === personId) continue;
 
     // is personId an ancestor of this parent?

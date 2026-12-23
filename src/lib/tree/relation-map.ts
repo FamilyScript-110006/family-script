@@ -1,10 +1,6 @@
-/**
- * The ONLY place that knows how the Add Person UI maps to the relationships API.
- * The modal imports labels and calls buildRelationshipPayload; nothing else.
- *
- * !! The enum string values below are guesses for ParentRelationshipKind and
- * !! RelationshipStatus. Check schema.prisma and fix them in this file only.
- */
+export type SiblingParent = { id: string; role: "Mother" | "Father"; shared: boolean };
+export const parentKinds = { BIOLOGICAL: "Biological", ADOPTIVE: "Adoptive", STEP: "Step", FOSTER: "Foster" };
+export type ParentKind = keyof typeof parentKinds;
 
 export type Relation = "parent" | "child" | "partner" | "sibling";
 
@@ -30,12 +26,24 @@ export const RELATIONS: RelationDef[] = [
     id: "parent",
     label: "Parent",
     noun: "parent",
+    subOptions: [
+      { id: "mother", label: "Mother", noun: "mother" },
+      { id: "father", label: "Father", noun: "father" },
+      { id: "parent", label: "Parent", noun: "parent" },
+    ],
     direct: true,
   },
   {
     id: "child",
     label: "Child",
     noun: "child",
+    subOptions: [
+      { id: "BIOLOGICAL", label: "Biological", noun: "biological child" },
+      { id: "ADOPTIVE", label: "Adopted", noun: "adopted child" },
+      { id: "STEP", label: "Stepchild", noun: "stepchild" },
+      { id: "FOSTER", label: "Foster", noun: "foster child" },
+      { id: "unknown", label: "Unspecified", noun: "child" },
+    ],
     direct: true,
   },
   {
@@ -46,26 +54,43 @@ export const RELATIONS: RelationDef[] = [
     subOptions: [
       { id: "married", label: "Married", noun: "spouse" },
       { id: "partnered", label: "Partnered", noun: "partner" },
-      { id: "former", label: "Former", noun: "former partner" },
+      { id: "engaged", label: "Engaged", noun: "engaged partner" },
+      { id: "separated", label: "Separated", noun: "separated spouse" },
+      { id: "divorced", label: "Divorced", noun: "former spouse" },
+      { id: "former", label: "Former partner", noun: "former partner" },
+      { id: "deceased", label: "Widowed", noun: "late spouse" },
     ],
   },
-  { id: "sibling", label: "Sibling", noun: "sibling", direct: true },
+  {
+    id: "sibling",
+    label: "Sibling",
+    noun: "sibling",
+    direct: true,
+    subOptions: [
+      { id: "unspecified", label: "Unspecified", noun: "sibling" },
+      { id: "full", label: "Full sibling", noun: "full sibling" },
+      { id: "half", label: "Half-sibling", noun: "half-sibling" },
+      { id: "step", label: "Stepsibling", noun: "stepsibling" },
+      { id: "adoptive", label: "Adoptive sibling", noun: "adoptive sibling" },
+    ],
+  },
 ];
 
 /** Sub-option chosen automatically when a relation is picked. */
 export const DEFAULT_SUB_OPTION: Partial<Record<Relation, string>> = {
+  parent: "parent",
+  child: "unknown",
   partner: "married",
+  sibling: "unspecified",
 };
-
-// ---- schema.prisma values (edit here if they differ) -----------------------
-const STATUS_ENDED = "ENDED";
-// -----------------------------------------------------------------------------
 
 export type CreateRelationshipPayload = {
   sourceNodeId: string;
   targetNodeId: string;
   type: "PARENT" | "SPOUSE" | "PARTNER" | "SIBLING";
-  parentKind?: string;
+  parentKind?: ParentKind;
+  label?: string;
+  siblingParents?: SiblingParent[];
   status?: string;
   startDate?: string;
   endDate?: string;
@@ -92,29 +117,45 @@ export function buildRelationshipPayload(args: {
   subOption?: string | null;
   connectedId: string;
   newId: string;
+  parentKind?: ParentKind;
+  siblingParents?: SiblingParent[];
 }): CreateRelationshipPayload | null {
   const { relation, subOption, connectedId, newId } = args;
 
+  const label = getRelation(relation).subOptions?.find((o) => o.id === subOption)?.label;
+  const pair = { sourceNodeId: connectedId, targetNodeId: newId };
   switch (relation) {
     case "parent":
-      return { sourceNodeId: newId, targetNodeId: connectedId, type: "PARENT" };
-
+      return {
+        sourceNodeId: newId,
+        targetNodeId: connectedId,
+        type: "PARENT",
+        label: label === "Parent" ? undefined : label,
+        parentKind: args.parentKind,
+      };
     case "child":
-      return { sourceNodeId: connectedId, targetNodeId: newId, type: "PARENT" };
-
+      return {
+        ...pair,
+        type: "PARENT",
+        parentKind:
+          subOption && Object.hasOwn(parentKinds, subOption) ? (subOption as ParentKind) : undefined,
+      };
     case "partner": {
       const sub = subOption ?? "married";
       return {
-        sourceNodeId: connectedId,
-        targetNodeId: newId,
-        type: sub === "partnered" ? "PARTNER" : "SPOUSE",
-        ...(sub === "former" ? { status: STATUS_ENDED } : {}),
+        ...pair,
+        type: ["partnered", "engaged", "former"].includes(sub) ? "PARTNER" : "SPOUSE",
+        label,
+        status: ["separated", "divorced", "former", "deceased"].includes(sub) ? "ENDED" : "ACTIVE",
       };
     }
-
     case "sibling":
-      return { sourceNodeId: connectedId, targetNodeId: newId, type: "SIBLING" };
-
+      return {
+        ...pair,
+        type: "SIBLING",
+        label: subOption === "unspecified" ? undefined : label,
+        siblingParents: args.siblingParents,
+      };
     default:
       return null;
   }

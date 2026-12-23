@@ -181,7 +181,9 @@ export const createRelationshipSchema = z.object({
  
   notes: z.string().trim().max(1000).optional(),
 
-  // Free-text description, e.g. "godfather". Required for OTHER, not allowed otherwise.
+  siblingParents: z.array(z.object({
+    id: z.cuid(), role: z.enum(["Mother", "Father"]), shared: z.boolean(),
+  })).max(2).optional(),
   label: z.string().trim().min(1, "Label cannot be empty.").max(100, "Label cannot exceed 100 characters.").optional(),
 })
   .refine((data) => data.sourceNodeId !== data.targetNodeId, {
@@ -192,20 +194,26 @@ export const createRelationshipSchema = z.object({
     message: "A label is required for an OTHER relationship.",
     path: ["label"],
   })
-  .refine((data) => data.type === RelationshipType.OTHER || !data.label, {
-    message: "A label is only allowed for an OTHER relationship.",
-    path: ["label"],
-  });
- 
-/**
- * Update Relationship
- * (only status/dates/notes are editable — not source/target/type,
- * since changing those is really "delete and recreate")
- */
+  .refine(data => !data.parentKind || data.type === "PARENT", "Only parents can have a parent kind.")
+  .refine(data => !data.siblingParents || data.type === "SIBLING", "Parent selections require a sibling.")
+  .refine(({type,label}) => {
+    if (!label || type === "OTHER") return true;
+    const labels: Partial<Record<RelationshipType, string[]>> = {
+      PARENT: ["Mother", "Father"],
+      SIBLING: ["Full sibling", "Half-sibling", "Stepsibling", "Adoptive sibling"],
+      SPOUSE: ["Married", "Divorced", "Separated", "Widowed", "Marriage ended by death"],
+      PARTNER: ["Partnered", "Engaged", "Former partner"],
+    };
+    return labels[type]?.includes(label) ?? false;
+  }, "Invalid relationship label.");
+
 export const updateRelationshipSchema = z.object({
+  connection: createRelationshipSchema.transform(({ sourceNodeId, targetNodeId, type, parentKind, label }) =>
+    ({ sourceNodeId, targetNodeId, type, parentKind, label })
+  ).optional(),
   status: z.nativeEnum(RelationshipStatus).optional(),
-  startDate: z.coerce.date().optional(),
-  endDate: z.coerce.date().optional(),
+  startDate: z.coerce.date().nullable().optional(),
+  endDate: z.coerce.date().nullable().optional(),
   notes: z.string().trim().max(1000).optional(),
   // Only applied to OTHER relationships (the service rejects it otherwise).
   label: z.string().trim().min(1).max(100).optional(),
@@ -274,7 +282,7 @@ export type UpdateTribeProfileSchema = z.infer<typeof updateTribeProfileSchema>;
  */
 export const inviteContributorSchema = z.object({
   email: z.email().trim().optional(),
-  invitedUserId: z.cuid().optional(),
+  invitedUserId: z.union([z.cuid(), z.uuid()]).optional(),
   role: z
     .nativeEnum(TreeMemberRole)
     .refine((role) => role !== TreeMemberRole.OWNER, "You cannot invite someone as the tree owner.")

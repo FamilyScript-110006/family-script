@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { buildTreeModel } from "@/lib/tree/layout";
+import { buildTreeModel, isPersonDeceased } from "@/lib/tree/layout";
 import {
   SCOPES,
   castFrom,
@@ -74,7 +74,12 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
         getJson<ApiNode[]>(`/api/trees/${treeId}/nodes`),
         getJson<ApiRelationship[]>(`/api/trees/${treeId}/relationships`),
       ]);
-      setData({ events: sortTimelineEvents(timeline.events), nodes, rels, canEdit: Boolean(timeline.viewer?.canEdit) });
+      const deceased = new Set(nodes.filter(isPersonDeceased).map(node => node.id));
+      const events = sortTimelineEvents(timeline.events).map(event => ({
+        ...event,
+        participants: event.participants.map(p => ({ ...p, deceased: deceased.has(p.id) })),
+      }));
+      setData({ events, nodes, rels, canEdit: Boolean(timeline.viewer?.canEdit) });
     } catch (e) {
       keepPlace.current = false;
       if (e instanceof LoadError && e.status === 400) setUnsupported(true);

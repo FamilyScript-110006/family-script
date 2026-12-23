@@ -45,7 +45,7 @@ export default function CastStrip({
             >
               {/* dimmed with a filter, not opacity, so the thread never shows through */}
               <span className={`flex transition-[filter] duration-500 ${lit ? "" : "[filter:brightness(0.5)_saturate(0.6)]"}`}>
-                <TimelineAvatar name={person.name} url={person.avatarUrl} size={40} className={lit ? "ring-2 ring-soft-ivory/80" : ""} />
+                <TimelineAvatar name={person.name} url={person.avatarUrl} deceased={person.deceased} size={40} className={lit ? "ring-2 ring-soft-ivory/80" : ""} />
               </span>
               <span className={`futura-medium w-full truncate text-center text-[10px] transition-colors duration-500 ${lit ? "text-soft-ivory" : "text-soft-ivory/40"}`}>
                 {person.name.split(" ")[0]}

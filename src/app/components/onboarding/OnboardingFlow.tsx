@@ -1,5 +1,6 @@
 "use client";
 
+import InvitationUsername from "../tree/InvitationUsername";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 
@@ -185,8 +186,8 @@ export default function OnboardingFlow({ defaultName, existingTreeId, existingMe
   }
 
   /* ---- step 3 ---- */
-  async function finish(e?: FormEvent) {
-    e?.preventDefault();
+  async function finish(e: FormEvent) {
+    e.preventDefault();
     const value = contact.trim();
     if (value) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))
@@ -216,7 +217,7 @@ export default function OnboardingFlow({ defaultName, existingTreeId, existingMe
       {/* left panel */}
       <aside className="relative hidden w-[38%] min-w-[340px] flex-col justify-between bg-dark-burgundy px-[72px] py-[72px] lg:flex">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/auth/logo-white.png" alt="Family Script" className="size-[56px] object-contain" />
+        <img src="/favicon/logo.png" alt="Family Script" className="size-[56px] object-contain" />
         <div>
           <p className="futura-medium mb-6 text-[13px] tracking-[0.3em] text-white/50">FAMILY SCRIPT</p>
           <h2 className="futura-medium max-w-[480px] text-[44px] leading-[1.2] text-white">
@@ -281,26 +282,37 @@ export default function OnboardingFlow({ defaultName, existingTreeId, existingMe
           )}
 
           {step === 3 && (
-            <form onSubmit={finish} noValidate className="space-y-5">
-              <div>
-                <label className={label} htmlFor="contact">Email</label>
-                <input id="contact" type="email" className={input} value={contact} onChange={(e) => setContact(e.target.value)} autoComplete="off" />
-              </div>
-              <div>
-                <label className={label} htmlFor="role">Invitation role</label>
-                <select id="role" className={`${input} appearance-none`} value={role} onChange={(e) => setRole(e.target.value as typeof role)}>
-                  {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-                </select>
-              </div>
-              <Feedback error={error} />
-              <div className="mt-3 flex gap-3">
-                <button type="button" className={secondary} onClick={() => { setError(""); setStep(2); }} disabled={busy}>Back</button>
-                <button type="submit" className={primary} disabled={busy}>{busy ? "Opening…" : <>Open my tree <Arrow /></>}</button>
-              </div>
-              <button type="button" onClick={() => finish()} className={`futura-medium mt-4 border-b border-[#4a0626] text-[16px] ${INK}`}>
+            <>
+              <InvitationUsername light>
+                <form onSubmit={finish} noValidate className="space-y-5">
+                  <div>
+                    <label className={label} htmlFor="contact">Email</label>
+                    <input id="contact" type="email" className={input} value={contact} onChange={(e) => setContact(e.target.value)} autoComplete="off" />
+                  </div>
+                  <div>
+                    <label className={label} htmlFor="role">Invitation role</label>
+                    <select id="role" className={`${input} appearance-none`} value={role} onChange={(e) => setRole(e.target.value as typeof role)}>
+                      {ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                    </select>
+                  </div>
+                  <Feedback error={error} />
+                  <div className="mt-3 flex gap-3">
+                    <button type="submit" className={primary} disabled={busy}>{busy ? "Opening…" : <>Open my tree <Arrow /></>}</button>
+                  </div>
+                </form>
+              </InvitationUsername>
+              <div className="mt-4 flex items-center gap-4">
+              <button type="button" className={secondary} onClick={() => { setError(""); setStep(2); }} disabled={busy}>Back</button>
+              <button
+                type="button"
+                onClick={() => { router.replace("/tree"); router.refresh(); }}
+                disabled={busy}
+                className={`futura-medium mt-4 cursor-pointer border-b border-[#4a0626] text-[16px] motion-safe:transition-transform motion-safe:duration-150 motion-safe:enabled:hover:scale-105 motion-safe:enabled:active:scale-95 disabled:cursor-wait disabled:opacity-50 ${INK}`}
+              >
                 Skip for now
               </button>
-            </form>
+              </div>
+            </>
           )}
         </div>
       </main>

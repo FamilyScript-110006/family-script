@@ -15,11 +15,7 @@ export const PARENT_CYCLE_MESSAGE =
  * Adding "parentId is a parent of childId" creates a cycle when parentId is
  * already a descendant of childId. PARENT edges run parent (source) -> child (target).
  */
-export function wouldCreateParentCycle(
-  edges: EdgeLike[],
-  parentId: string,
-  childId: string,
-): boolean {
+export function wouldCreateParentCycle(edges: EdgeLike[], parentId: string, childId: string): boolean {
   const childrenOf = new Map<string, string[]>();
   for (const e of edges) {
     if (e.type !== "PARENT") continue;
@@ -61,4 +57,57 @@ export function validateNewEdge(edges: EdgeLike[], edge: EdgeLike): string | nul
     return PARENT_CYCLE_MESSAGE;
   }
   return null;
+}
+
+/** Only add the parent links explicitly selected in the sibling form. */
+export function planSiblingParents(
+  edges: (EdgeLike & { label?: string | null })[],
+  source: string,
+  target: string,
+  parents: import("./relation-map").SiblingParent[],
+  label?: string,
+) {
+  const additions: (EdgeLike & { label: string })[] = [];
+  const graph = [...edges];
+  if (
+    new Set(parents.map((p) => p.id)).size !== parents.length ||
+    new Set(parents.map((p) => p.role)).size !== parents.length
+  ) {
+    throw new Error("Select different people for mother and father.");
+  }
+  for (const parent of parents) {
+    if (parent.id === source || parent.id === target) {
+      throw new Error("A sibling cannot be selected as a parent.");
+    }
+    for (const child of parent.shared ? [source, target] : [target]) {
+      const existing = graph.find(
+        (e) => e.type === "PARENT" && e.sourceNodeId === parent.id && e.targetNodeId === child,
+      );
+      if (existing) {
+        if (existing.label && existing.label !== parent.role)
+          throw new Error("Check the selected parent roles.");
+        continue;
+      }
+      const edge = { sourceNodeId: parent.id, targetNodeId: child, type: "PARENT", label: parent.role };
+      const error = validateNewEdge(graph, edge);
+      if (error) throw new Error(error);
+      graph.push(edge);
+      additions.push(edge);
+    }
+  }
+  if (wouldCreateParentCycle(graph, source, target) || wouldCreateParentCycle(graph, target, source)) {
+    throw new Error("An ancestor and descendant cannot be linked as siblings.");
+  }
+  const parentsOf = (id: string) =>
+    new Set(graph.filter((e) => e.type === "PARENT" && e.targetNodeId === id).map((e) => e.sourceNodeId));
+  const first = parentsOf(source);
+  const second = parentsOf(target);
+  const shared = [...second].filter((id) => first.has(id)).length;
+  if (label === "Half-sibling" && (shared > 1 || (shared === 0 && second.size >= 2))) {
+    throw new Error("Choose one shared parent for half-siblings.");
+  }
+  if (label === "Full sibling" && second.size >= 2 && shared < 2) {
+    throw new Error("Choose both shared parents for full siblings.");
+  }
+  return additions;
 }

@@ -146,9 +146,7 @@ function addEdge(map: Map<string, Set<string>>, a: string, b: string) {
  * common cases: a spouse's parents/siblings, and a child's/sibling's
  * spouse.
  *
- * Not covered (by design, to keep this predictable): multi-hop
- * in-laws (e.g. "wife's cousin"), step-relationships from
- * ParentRelationshipKind, and half- vs full-sibling distinctions.
+ * Explicit direct relationship labels override inferred kinship.
  */
 export function deriveRelationships(
   rootNodeId: string,
@@ -157,6 +155,7 @@ export function deriveRelationships(
 ): DerivedRelationship[] {
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
+  const explicitLabels = new Map<string,string>();
   const parentsOf = new Map<string, Set<string>>(); // childId -> Set<parentId>
   const spouseOf = new Map<string, Set<string>>();
   const declaredSiblings = new Map<string, Set<string>>();
@@ -169,14 +168,37 @@ export function deriveRelationships(
   for (const rel of relationships) {
     switch (rel.type) {
       case RelationshipType.PARENT:
+        if (rel.targetNodeId === rootNodeId && (rel.label || rel.parentKind)) {
+          const role = rel.label ?? "Parent";
+          const kind = rel.parentKind?.toLowerCase();
+          const title = kind ? kind + (kind === "step" ? "" : " ") + role.toLowerCase() : role;
+          explicitLabels.set(rel.sourceNodeId, title[0].toUpperCase() + title.slice(1));
+        }
+        if (rel.sourceNodeId === rootNodeId && rel.parentKind) {
+          const child = {BIOLOGICAL:"Biological child", ADOPTIVE:"Adopted child", STEP:"Stepchild", FOSTER:"Foster child"};
+          explicitLabels.set(rel.targetNodeId, child[rel.parentKind]);
+        }
         addEdge(parentsOf, rel.targetNodeId, rel.sourceNodeId);
         break;
       case RelationshipType.SPOUSE:
       case RelationshipType.PARTNER:
+        if (rel.status === "ENDED") {
+          if (rel.sourceNodeId === rootNodeId || rel.targetNodeId === rootNodeId) {
+            const other = rel.sourceNodeId === rootNodeId ? rel.targetNodeId : rel.sourceNodeId;
+            explicitLabels.set(other, rel.label === "Separated" ? "Separated spouse" : rel.type === "SPOUSE" ? "Former spouse" : "Former partner");
+          }
+          break;
+        }
+        if (rel.type === "PARTNER" && (rel.sourceNodeId === rootNodeId || rel.targetNodeId === rootNodeId)) {
+          explicitLabels.set(rel.sourceNodeId === rootNodeId ? rel.targetNodeId : rel.sourceNodeId, rel.label === "Engaged" ? "Engaged partner" : "Partner");
+        }
         addEdge(spouseOf, rel.sourceNodeId, rel.targetNodeId);
         addEdge(spouseOf, rel.targetNodeId, rel.sourceNodeId);
         break;
       case RelationshipType.SIBLING:
+        if (rel.label && (rel.sourceNodeId === rootNodeId || rel.targetNodeId === rootNodeId)) {
+          explicitLabels.set(rel.sourceNodeId === rootNodeId ? rel.targetNodeId : rel.sourceNodeId, rel.label);
+        }
         addEdge(declaredSiblings, rel.sourceNodeId, rel.targetNodeId);
         addEdge(declaredSiblings, rel.targetNodeId, rel.sourceNodeId);
         break;
@@ -349,6 +371,11 @@ export function deriveRelationships(
     }
   }
 
+  for (const [nodeId,label] of explicitLabels) {
+    const existing = derived.find(item => item.nodeId === nodeId);
+    if (existing) existing.label = label;
+    else derived.push({nodeId,label,viaMarriage:false});
+  }
   return derived;
 }
 

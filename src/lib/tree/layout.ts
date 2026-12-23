@@ -1,10 +1,10 @@
 import type { ApiNode, ApiRelationship, TreeFilter } from "./types";
 
 export const NODE_R = 35;
-export const ROW_GAP = 190;
-export const COL_GAP = 150;
+export const ROW_GAP = 296;
+export const COL_GAP = 172;
 /** true: father's family on the left, mother's on the right. false: the other way round. */
-export const FATHER_ON_LEFT = false;
+export const FATHER_ON_LEFT = true;
 
 export type Person = {
   id: string;
@@ -16,13 +16,25 @@ export type Person = {
   deceased: boolean;
   isMe: boolean;
   gen: number; // 0 = oldest row
-  /** -1 = father's side, 0 = centre (you, your siblings, your line), 1 = mother's side */
+  /** -1 = left, 0 = centre, 1 = right. */
   side: -1 | 0 | 1;
   x: number;
   y: number;
 };
 
+export type RelationshipLine = "parent" | "adoptive" | "step" | "foster" | "guardian" |
+  "married" | "partner" | "former" | "other" | "sibling" | "inferred";
+
+function parentLine(link: ApiRelationship): RelationshipLine {
+  if (link.type === "GUARDIAN") return "guardian";
+  if (link.parentKind === "ADOPTIVE") return "adoptive";
+  if (link.parentKind === "STEP") return "step";
+  if (link.parentKind === "FOSTER") return "foster";
+  return "parent";
+}
+
 export type Edge = {
+  line: RelationshipLine;
   id: string;
   from: string;
   to: string;
@@ -70,6 +82,10 @@ function yearOf(d: string | null) {
   return Number.isFinite(y) ? y : null;
 }
 
+export function isPersonDeceased(node: Pick<ApiNode, "isLiving" | "deathDate">) {
+  return node.isLiving === false || yearOf(node.deathDate) !== null;
+}
+
 export function buildTreeModel(
   nodes: ApiNode[],
   rels: ApiRelationship[],
@@ -91,16 +107,18 @@ export function buildTreeModel(
     if (r.type === "PARENT" || r.type === "GUARDIAN") {
       push(parentsOf, r.targetNodeId, r.sourceNodeId);
       push(childrenOf, r.sourceNodeId, r.targetNodeId);
-      edges.push({ id: r.id, from: r.sourceNodeId, to: r.targetNodeId, kind: "blood", label: "Parent" });
+      edges.push({ id: r.id, from: r.sourceNodeId, to: r.targetNodeId, kind: "blood", line: parentLine(r), label: r.label ?? "Parent" });
     } else if (r.type === "SPOUSE" || r.type === "PARTNER") {
-      push(spousesOf, r.sourceNodeId, r.targetNodeId);
-      push(spousesOf, r.targetNodeId, r.sourceNodeId);
-      edges.push({ id: r.id, from: r.sourceNodeId, to: r.targetNodeId, kind: "partner", label: r.type === "SPOUSE" ? "Spouse" : "Partner" });
+      if (r.status !== "ENDED") {
+        push(spousesOf, r.sourceNodeId, r.targetNodeId);
+        push(spousesOf, r.targetNodeId, r.sourceNodeId);
+      }
+      edges.push({ id: r.id, from: r.sourceNodeId, to: r.targetNodeId, kind: "partner", line: r.status === "ENDED" ? "former" : r.type === "SPOUSE" ? "married" : "partner", label: r.label ?? (r.status === "ENDED" ? "Former partner" : r.type === "SPOUSE" ? "Spouse" : "Partner") });
     } else if (r.type === "SIBLING") {
       siblingPairs.push([r.sourceNodeId, r.targetNodeId]);
     } else if (r.type === "OTHER") {
       // non-hierarchical: drawn as a labelled dotted line, never moves a person's row
-      edges.push({ id: r.id, from: r.sourceNodeId, to: r.targetNodeId, kind: "other", label: r.label ?? undefined });
+      edges.push({ id: r.id, from: r.sourceNodeId, to: r.targetNodeId, kind: "other", line: "other", label: r.label ?? undefined });
     }
   }
 
@@ -111,110 +129,19 @@ export function buildTreeModel(
       from: edge.source,
       to: edge.target,
       kind: "other",
+      line: "inferred",
       label: edge.label,
     });
   }
 
-  // A partner/spouse inherits the parent's derived child lines. This is
-  // visual and never persisted as an extra PARENT relationship.
-  const partnerParentPairs = new Set<string>();
-  /** children of a couple count as children of both partners (for sides, siblings, centring) */
-  const inherited: [string, string][] = [];
-  for (const [parentId, childIds] of childrenOf) {
-    for (const partnerId of spousesOf.get(parentId) ?? []) {
-      for (const childId of childIds) {
-        const pairKey = `${partnerId}:${childId}`;
-        const alreadyDirect = edges.some(
-          (edge) => edge.kind === "blood" && edge.from === partnerId && edge.to === childId,
-        );
-        if (!partnerParentPairs.has(pairKey) && !alreadyDirect) {
-          partnerParentPairs.add(pairKey);
-          inherited.push([partnerId, childId]);
-          edges.push({
-            id: `partner-parent-${partnerId}-${childId}`,
-            from: partnerId,
-            to: childId,
-            kind: "blood",
-            label: "Parent",
-          });
-        }
-      }
+  // Only recorded parent links establish parentage. Draw a direct sibling
+  // connection when there is no shared branch to show it.
+  for (const r of rels) {
+    if (r.type !== "SIBLING" || !ids.has(r.sourceNodeId) || !ids.has(r.targetNodeId)) continue;
+    const otherParents = parentsOf.get(r.targetNodeId) ?? [];
+    if (!parentsOf.get(r.sourceNodeId)?.some(p => otherParents.includes(p))) {
+      edges.push({ id: r.id, from: r.sourceNodeId, to: r.targetNodeId, kind: "sibling", line: "sibling", label: r.label ?? "Sibling" });
     }
-  }
-
-  for (const [partnerId, childId] of inherited) {
-    push(parentsOf, childId, partnerId);
-    push(childrenOf, partnerId, childId);
-  }
-
-  // Siblings inherit each other's known parents. This infers shared-parent
-  // layout edges without storing extra PARENT rows in the database.
-  let siblingParentsChanged = true;
-  for (let pass = 0; pass < 60 && siblingParentsChanged; pass++) {
-    siblingParentsChanged = false;
-    for (const [a, b] of siblingPairs) {
-      const sharedParents = new Set([...(parentsOf.get(a) ?? []), ...(parentsOf.get(b) ?? [])]);
-      for (const parentId of sharedParents) {
-        for (const siblingId of [a, b]) {
-          const current = parentsOf.get(siblingId) ?? [];
-          if (!current.includes(parentId)) {
-            push(parentsOf, siblingId, parentId);
-            push(childrenOf, parentId, siblingId);
-            siblingParentsChanged = true;
-          }
-        }
-      }
-    }
-  }
-
-  for (const [parentId, childIds] of childrenOf) {
-    for (const childId of childIds) {
-      const alreadyDirect = edges.some(
-        (edge) => edge.kind === "blood" && edge.from === parentId && edge.to === childId,
-      );
-      if (!alreadyDirect) {
-        edges.push({
-          id: `derived-parent-${parentId}-${childId}`,
-          from: parentId,
-          to: childId,
-          kind: "blood",
-          label: "Parent",
-        });
-      }
-    }
-  }
-
-  // ---- generations: a child sits below its parents; couples/siblings share a row
-  const gen = new Map<string, number>(layoutNodes.map((n) => [n.id, 0]));
-  const sameRow: [string, string][] = [
-    ...edges.filter((e) => e.kind !== "blood" && e.kind !== "other").map((e) => [e.from, e.to] as [string, string]),
-    ...siblingPairs,
-  ];
-  for (let i = 0; i < 60; i++) {
-    let changed = false;
-    for (const [child, parents] of parentsOf) {
-      const parentGen = Math.max(...parents.map((p) => gen.get(p) ?? 0));
-      for (const parent of parents) {
-        if (parentGen > (gen.get(parent) ?? 0)) {
-          gen.set(parent, parentGen);
-          changed = true;
-        }
-      }
-      const g = parentGen + 1;
-      if (g > (gen.get(child) ?? 0)) {
-        gen.set(child, g);
-        changed = true;
-      }
-    }
-    for (const [a, b] of sameRow) {
-      const m = Math.max(gen.get(a) ?? 0, gen.get(b) ?? 0);
-      if (gen.get(a) !== m || gen.get(b) !== m) {
-        gen.set(a, m);
-        gen.set(b, m);
-        changed = true;
-      }
-    }
-    if (!changed) break;
   }
 
   // ---- me
@@ -229,191 +156,236 @@ export function buildTreeModel(
       : [...nodes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0] ?? null);
   const meId = me?.id ?? null;
 
-  // ---- sides: father's family left, mother's family right
-  const genderById = new Map(layoutNodes.map((n) => [n.id, n.gender]));
-  const side = new Map<string, -1 | 0 | 1>();
-  let fatherId: string | null = null;
-  let motherId: string | null = null;
-  if (me) {
-    const ps = parentsOf.get(me.id) ?? [];
-    const g = (id: string) => (genderById.get(id) ?? "").toString().trim().toUpperCase();
-    fatherId = ps.find((p) => g(p) === "MALE" || g(p) === "M") ?? null;
-    motherId = ps.find((p) => g(p) === "FEMALE" || g(p) === "F") ?? null;
-    const rest = ps.filter((p) => p !== fatherId && p !== motherId);
-    if (!fatherId) fatherId = rest.shift() ?? null;
-    if (!motherId) motherId = rest.shift() ?? null;
-    // only one parent linked to you? the other one is that parent's spouse
-    const firstSpouse = (id: string | null) =>
-      id ? ((spousesOf.get(id) ?? []).find((s) => s !== me.id) ?? null) : null;
-    if (fatherId && !motherId) motherId = firstSpouse(fatherId);
-    if (motherId && !fatherId) fatherId = firstSpouse(motherId);
+  // Count from the viewer in both directions. A deeper branch must not
+  // introduce a gap between a parent and child on the opposite side.
+  const gen = new Map<string, number>();
+  const peers = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (edge.kind !== "partner") continue;
+    push(peers, edge.from, edge.to);
+    push(peers, edge.to, edge.from);
   }
-  const leftId = FATHER_ON_LEFT ? fatherId : motherId;
-  const rightId = FATHER_ON_LEFT ? motherId : fatherId;
+  for (const [a, b] of siblingPairs) {
+    push(peers, a, b);
+    push(peers, b, a);
+  }
 
-  const walk = (start: string[], map: Map<string, string[]>) => {
-    const out = new Set<string>();
-    const st = [...start];
-    while (st.length) {
-      const id = st.pop()!;
-      for (const n of map.get(id) ?? []) {
-        if (!out.has(n)) {
-          out.add(n);
-          st.push(n);
+  // Direct ancestry takes precedence over shortcuts through partners,
+  // guardians or siblings. The first visit gives the shortest parent path.
+  const ancestors = new Map<string, string[]>();
+  for (const link of rels) {
+    if (link.type === "PARENT" && ids.has(link.sourceNodeId) && ids.has(link.targetNodeId)) {
+      push(ancestors, link.targetNodeId, link.sourceNodeId);
+    }
+  }
+  function placeBranch(root: string) {
+    const queue = [root];
+    gen.set(root, 0);
+    function place(id: string, row: number) {
+      if (gen.has(id)) return;
+      gen.set(id, row);
+      queue.push(id);
+    }
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i];
+      for (const parent of ancestors.get(id) ?? []) place(parent, gen.get(id)! - 1);
+    }
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i];
+      const row = gen.get(id)!;
+      for (const parent of parentsOf.get(id) ?? []) place(parent, row - 1);
+      for (const child of childrenOf.get(id) ?? []) place(child, row + 1);
+      for (const peer of peers.get(id) ?? []) place(peer, row);
+    }
+  }
+  if (meId) placeBranch(meId);
+  for (const id of ids) if (!gen.has(id)) placeBranch(id);
+
+  // Explicit mother/father links also work for people without a profile gender.
+  const roles = new Map<string, string>();
+  const kin = new Map<string, string[]>();
+  const neighbours = new Map<string, string[]>();
+  for (const r of rels) {
+    if (!ids.has(r.sourceNodeId) || !ids.has(r.targetNodeId)) continue;
+    if (r.type === "PARENT" && (r.label === "Mother" || r.label === "Father")) {
+      roles.set(r.sourceNodeId, r.label);
+    }
+    if (!["PARENT", "GUARDIAN", "SIBLING", "PARTNER", "SPOUSE"].includes(r.type)) continue;
+    if (r.type === "PARENT" || r.type === "SIBLING") {
+      push(kin, r.sourceNodeId, r.targetNodeId);
+      push(kin, r.targetNodeId, r.sourceNodeId);
+    }
+    push(neighbours, r.sourceNodeId, r.targetNodeId);
+    push(neighbours, r.targetNodeId, r.sourceNodeId);
+  }
+  const gender = new Map(layoutNodes.map(n => [n.id, n.gender?.toUpperCase()]));
+  const isWoman = (id: string) => ["FEMALE", "F"].includes(gender.get(id) ?? "") ||
+    ((!gender.get(id) || gender.get(id) === "UNKNOWN") && roles.get(id) === "Mother");
+  const created = new Map(nodes.map(n => [n.id, n.createdAt]));
+  const byAge = (a: string, b: string) =>
+    (created.get(a) ?? "").localeCompare(created.get(b) ?? "") || a.localeCompare(b);
+  const myParents = rels
+    .filter(r => r.type === "PARENT" && r.targetNodeId === meId && ids.has(r.sourceNodeId))
+    .sort((a,b) => Number(a.parentKind === "STEP") - Number(b.parentKind === "STEP") ||
+      byAge(a.sourceNodeId, b.sourceNodeId));
+  const parentFor = (role: "Mother" | "Father") =>
+    myParents.find(r => r.label === role)?.sourceNodeId ??
+    myParents.find(r => !r.label && (role === "Mother" ? isWoman(r.sourceNodeId)
+      : ["MALE", "M"].includes(gender.get(r.sourceNodeId) ?? "") || roles.get(r.sourceNodeId) === "Father"))?.sourceNodeId ?? null;
+  const motherId = parentFor("Mother");
+  const fatherId = parentFor("Father");
+  // Unlabelled parents still need distinct branches. Do not invent roles for filters.
+  const remaining = myParents.map(r => r.sourceNodeId).filter(id => id !== motherId && id !== fatherId);
+  const leftId = (FATHER_ON_LEFT ? fatherId : motherId) ?? remaining.shift() ?? null;
+  const rightId = (FATHER_ON_LEFT ? motherId : fatherId) ?? remaining.shift() ?? null;
+
+  // Walk from each parent independently. Never use the viewer or the other
+  // parent as a shortcut between branches. Shared relatives stay central.
+  function distances(graph: Map<string, string[]>, root: string | null, opposite: string | null) {
+    const result = new Map<string, number>();
+    if (!root) return result;
+    const queue = [root];
+    result.set(root, 0);
+    for (let i = 0; i < queue.length; i++) {
+      const current = queue[i];
+      for (const next of graph.get(current) ?? []) {
+        if (next === meId || next === opposite || result.has(next)) continue;
+        result.set(next, result.get(current)! + 1);
+        queue.push(next);
+      }
+    }
+    return result;
+  }
+  const left = distances(neighbours, leftId, rightId);
+  const right = distances(neighbours, rightId, leftId);
+  const leftKin = distances(kin, leftId, rightId);
+  const rightKin = distances(kin, rightId, leftId);
+  const centre = new Set<string>();
+  if (meId) {
+    const queue = [meId];
+    centre.add(meId);
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i];
+      for (const child of childrenOf.get(id) ?? []) {
+        if (!centre.has(child)) {
+          centre.add(child);
+          queue.push(child);
         }
       }
     }
-    return out;
-  };
-  // a parent, their ancestors, and everyone descending from those ancestors (aunts, uncles, cousins)
-  const branch = (parent: string | null) => {
-    if (!parent) return new Set<string>();
-    const roots = new Set([parent, ...walk([parent], parentsOf)]);
-    return new Set([...roots, ...walk([...roots], childrenOf)]);
-  };
-  const assign = (set: Set<string>, s: -1 | 1) =>
-    set.forEach((id) => {
-      if (!side.has(id)) side.set(id, s);
-    });
-  assign(branch(leftId), -1);
-  assign(branch(rightId), 1);
-  // spouses join their partner's side
-  for (const [id, s] of [...side]) {
-    for (const sp of spousesOf.get(id) ?? []) if (!side.has(sp)) side.set(sp, s);
+    for (const id of queue) for (const partner of spousesOf.get(id) ?? []) centre.add(partner);
   }
-  // you, your siblings, your children and their spouses are the centre
-  if (me) {
-    const parentIds = [fatherId, motherId].filter((x): x is string => !!x);
-    const centre = new Set([me.id, ...walk([me.id], childrenOf), ...walk(parentIds, childrenOf)]);
-    for (const id of [...centre]) (spousesOf.get(id) ?? []).forEach((sp) => centre.add(sp));
-    centre.forEach((id) => side.set(id, 0));
+  function sideOf(id: string): -1 | 0 | 1 {
+    if (centre.has(id)) return 0;
+    // A marriage between branches must not pull a sibling across the tree.
+    const a = leftKin.get(id) ?? Infinity;
+    const b = rightKin.get(id) ?? Infinity;
+    if (a !== b) return a < b ? -1 : 1;
+    const l = left.get(id) ?? Infinity;
+    const r = right.get(id) ?? Infinity;
+    return l === r ? 0 : l < r ? -1 : 1;
   }
-  const sideOf = (id: string): -1 | 0 | 1 => side.get(id) ?? 0;
 
-  // siblings = explicit SIBLING links plus anyone on the same row who shares a parent
-  const order = new Map(nodes.map((n, i) => [n.id, i] as const));
-  const sibs = new Map<string, Set<string>>();
-  const linkSib = (a: string, b: string) => {
-    if (a === b) return;
-    (sibs.get(a) ?? sibs.set(a, new Set()).get(a)!).add(b);
-    (sibs.get(b) ?? sibs.set(b, new Set()).get(b)!).add(a);
-  };
-  for (const [a, b] of siblingPairs) linkSib(a, b);
-  for (const kids of childrenOf.values()) {
-    for (let i = 0; i < kids.length; i++) {
-      for (let j = i + 1; j < kids.length; j++) {
-        if ((gen.get(kids[i]) ?? 0) === (gen.get(kids[j]) ?? 0)) linkSib(kids[i], kids[j]);
-      }
-    }
-  }
-  const siblingPartners = new Map<string, string[]>(
-    [...sibs].map(([k, v]) => [k, [...v]] as [string, string[]]),
-  );
-
-  /** siblings on the outside, spouse right next to their partner, Father/Mother innermost */
-  const arrange = (idsIn: string[], inner: string | null, innerLast: boolean) => {
-    const inSet = new Set(idsIn);
-    const isBlood = (id: string) => siblingPartners.has(id) || id === inner;
-    const placed = new Set<string>();
-    const out: string[] = [];
-    const add = (id: string) => {
-      if (placed.has(id) || id === inner) return;
-      placed.add(id);
-      out.push(id);
-      for (const sp of spousesOf.get(id) ?? []) if (inSet.has(sp) && !isBlood(sp)) add(sp);
-    };
-    idsIn.filter((id) => isBlood(id) && id !== inner).forEach(add);
-    idsIn.forEach(add);
-    return inner && inSet.has(inner) ? (innerLast ? [...out, inner] : [inner, ...out]) : out;
-  };
-  // left cluster: [newest sibling ... oldest sibling, left parent]
-  // right cluster: [right parent, oldest sibling ... newest sibling]
-  // so the two parents are always side by side and new siblings are added on the outside
-  const arrangeUnit = (unit: string[]) => {
-    const sorted = [...unit].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
-    return [
-      ...arrange(sorted.filter((i) => sideOf(i) === -1).reverse(), leftId, true),
-      ...arrange(sorted.filter((i) => sideOf(i) === 0), null, true),
-      ...arrange(sorted.filter((i) => sideOf(i) === 1), rightId, false),
-    ];
-  };
-
-  // ---- x ordering, row by row
-  const rows = new Map<number, ApiNode[]>();
+  // Give each row its own centre. A wider family on one side must never
+  // displace the opposite branch across the viewer's axis.
+  const rows = new Map<number, string[]>();
   for (const n of nodes) {
-    const g = gen.get(n.id) ?? 0;
-    (rows.get(g) ?? rows.set(g, []).get(g)!).push(n);
+    const row = gen.get(n.id) ?? 0;
+    if (!rows.has(row)) rows.set(row, []);
+    rows.get(row)!.push(n.id);
   }
   const xOf = new Map<string, number>();
-
-  for (const g of [...rows.keys()].sort((a, b) => a - b)) {
-    const row = rows.get(g)!;
-
-    // units = couples kept side by side
-    const seen = new Set<string>();
-    const units: string[][] = [];
-    for (const n of row) {
-      if (seen.has(n.id)) continue;
-      const unit: string[] = [];
-      const stack = [n.id];
-      while (stack.length) {
-        const id = stack.pop()!;
-        if (seen.has(id) || (gen.get(id) ?? 0) !== g) continue;
-        seen.add(id);
-        unit.push(id);
-        (spousesOf.get(id) ?? []).forEach((s) => stack.push(s));
-        (siblingPartners.get(id) ?? []).forEach((s) => stack.push(s));
-      }
-      units.push(arrangeUnit(unit));
-    }
-
-    const desired = (unit: string[]) => {
-      const parentIds = new Set(
-        unit.flatMap((id) =>
-          (parentsOf.get(id) ?? []).flatMap((p) => [p, ...(spousesOf.get(p) ?? [])]),
-        ),
-      );
-      const xs = [...parentIds]
-        .map((p) => xOf.get(p))
-        .filter((v): v is number => v !== undefined);
-      return xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : null;
-    };
-
-    const unitSide = (u: string[]) => u.reduce((s, id) => s + sideOf(id), 0) / u.length;
-    const innerRank = (u: string[]) =>
-      (rightId && u.includes(rightId) ? 1 : 0) - (leftId && u.includes(leftId) ? 1 : 0);
-
-    const withDesired = units.map((u, i) => ({ u, d: desired(u), i, s: unitSide(u), r: innerRank(u) }));
-    withDesired.sort((a, b) => {
-      if (a.s !== b.s) return a.s - b.s;
-      if (a.r !== b.r) return a.r - b.r;
-      if (a.d === null && b.d === null) return a.i - b.i;
-      if (a.d === null) return 1;
-      if (b.d === null) return -1;
-      return a.d - b.d || a.i - b.i;
-    });
-
-    let cursor = -Infinity;
-    for (const { u, d } of withDesired) {
-      const width = (u.length - 1) * COL_GAP;
-      let start: number;
-      if (cursor === -Infinity) start = d !== null ? d - width / 2 : 0;
-      else start = Math.max(d !== null ? d - width / 2 : cursor + COL_GAP, cursor + COL_GAP);
-      u.forEach((id, k) => xOf.set(id, start + k * COL_GAP));
-      cursor = start + width;
-    }
+  const partners = new Map<string, string[]>();
+  for (const e of edges) {
+    if (e.kind !== "partner") continue;
+    push(partners, e.from, e.to);
+    push(partners, e.to, e.from);
+  }
+  // Co-parents can share a branch even without a recorded marriage.
+  for (const parents of ancestors.values()) {
+    if (parents.length !== 2) continue;
+    const [a,b] = parents;
+    push(partners, a, b);
+    push(partners, b, a);
   }
 
-  // centre the whole thing on x = 0
-  const xs = [...xOf.values()];
-  const shift = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : 0;
+  const viewerRow = meId ? gen.get(meId) ?? 0 : 0;
+  // Lay out the viewer first, then work outward so couples can sit above their children.
+  const orderedRows = [...rows.keys()].sort((a,b) => Math.abs(a-viewerRow)-Math.abs(b-viewerRow) || a-b);
+  for (const g of orderedRows) {
+    const row = rows.get(g)!;
+    const linked = g < viewerRow ? childrenOf : parentsOf;
+    const anchor = (id: string) => {
+      const xs = (linked.get(id) ?? []).flatMap(p => xOf.has(p) ? [xOf.get(p)!] : []);
+      return xs.length ? xs.reduce((a,b) => a+b,0)/xs.length : undefined;
+    };
+    const central = row.filter(id => sideOf(id) === 0)
+      .sort((a,b) => Number(b === meId) - Number(a === meId) ||
+        (anchor(a) ?? 0) - (anchor(b) ?? 0) || byAge(a,b));
+    const unplaced = new Set(central);
+    const middle: string[] = [];
+    let beforeViewer = 0;
+    for (const id of central) {
+      if (!unplaced.delete(id)) continue;
+      const mates = (partners.get(id) ?? []).filter(p => unplaced.delete(p)).sort(byAge);
+      if (g === viewerRow && id !== meId && beforeViewer < middle.length - beforeViewer) {
+        middle.unshift(id, ...mates);
+        beforeViewer += mates.length + 1;
+      } else {
+        middle.push(id, ...mates);
+      }
+    }
+    const viewerIndex = meId ? middle.indexOf(meId) : -1;
+    const origin = viewerIndex >= 0 ? viewerIndex : (middle.length - 1)/2;
+    middle.forEach((id,i) => xOf.set(id, (i-origin)*COL_GAP));
+
+    for (const direction of [-1, 1] as const) {
+      const root = direction === -1 ? leftId : rightId;
+      const branch = row.filter(id => sideOf(id) === direction);
+      const available = new Set(branch);
+      const priority = (a: string,b: string) =>
+        Number(b === root) - Number(a === root) ||
+        Number(anchor(a) === undefined) - Number(anchor(b) === undefined) ||
+        direction * ((anchor(a) ?? 0) - (anchor(b) ?? 0)) ||
+        Number(isWoman(a)) - Number(isWoman(b)) || byAge(a,b);
+      branch.sort(priority);
+      const inner = direction === -1 ? origin : middle.length - 1 - origin;
+      let next = Math.max(1, inner + 1) * COL_GAP;
+      for (const id of branch) {
+        if (!available.delete(id)) continue;
+        const mates = (partners.get(id) ?? []).filter(p => available.has(p))
+          .sort((a,b) => Number(spousesOf.get(id)?.includes(b) ?? false) -
+            Number(spousesOf.get(id)?.includes(a) ?? false) || priority(a,b));
+        for (const mate of mates) available.delete(mate);
+        const group = mates.length > 1 ? [mates[0], id, ...mates.slice(1)] : [id, ...mates];
+        const target = anchor(id);
+        if (target !== undefined) next = Math.max(next, direction*target - (group.length-1)*COL_GAP/2);
+        for (const member of group) {
+          xOf.set(member, direction*next);
+          next += COL_GAP;
+        }
+        if (mates.length) next += COL_GAP * 0.25;
+      }
+    }
+    // Keep both direct parents equally far from the viewer even when one
+    // parent has several partners. Move the entire side to keep its spacing.
+    if (leftId && rightId && row.includes(leftId) && row.includes(rightId)) {
+      const leftX = xOf.get(leftId)!;
+      const rightX = xOf.get(rightId)!;
+      const radius = Math.max(-leftX, rightX);
+      for (const id of row) {
+        const side = sideOf(id);
+        if (side) xOf.set(id, xOf.get(id)! + (side < 0 ? -radius - leftX : radius - rightX));
+      }
+    }
+  }
 
   const minGen = Math.min(...[...gen.values()], 0);
   const people: Person[] = nodes.map((n) => {
     const g = (gen.get(n.id) ?? 0) - minGen;
     const b = yearOf(n.birthDate);
     const d = yearOf(n.deathDate);
-    const deceased = n.isLiving === false || d !== null;
+    const deceased = isPersonDeceased(n);
     return {
       id: n.id,
       name: n.displayName?.trim() || [n.firstName, n.lastName].filter((name): name is string => !!name?.trim()).join(" "),
@@ -424,7 +396,7 @@ export function buildTreeModel(
       isMe: n.id === me?.id,
       gen: g,
       side: sideOf(n.id),
-      x: (xOf.get(n.id) ?? 0) - shift,
+      x: xOf.get(n.id) ?? 0,
       y: g * ROW_GAP,
     };
   });

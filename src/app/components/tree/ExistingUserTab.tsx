@@ -1,5 +1,7 @@
 "use client";
 
+import InvitationUsername from "./InvitationUsername";
+
 import { useEffect, useState } from "react";
 
 import { searchUsers, sendConnectionRequest } from "@/lib/tree/connection-api";
@@ -50,7 +52,15 @@ function subtitle(u: UserSearchResult) {
   return parts.join(" · ");
 }
 
-export default function ExistingUserTab({ treeId, plan, relationText, onBack, onDone, profileHref }: Props) {
+export default function ExistingUserTab(props: Props) {
+  return (
+    <InvitationUsername>
+      <InvitationContent {...props} />
+    </InvitationUsername>
+  );
+}
+
+function InvitationContent({ treeId, plan, relationText, onBack, onDone, profileHref }: Props) {
   const [view, setView] = useState<"search" | "email" | "sent">("search");
 
   // search
@@ -71,17 +81,12 @@ export default function ExistingUserTab({ treeId, plan, relationText, onBack, on
   // Debounced search. Each keystroke cancels the previous timer AND request.
   useEffect(() => {
     const term = q.trim();
-    if (term.length < MIN_CHARS) {
-      setResults([]);
-      setStatus("idle");
-      setSearchError(null);
-      return;
-    }
-    setStatus("loading");
+    if (term.length < MIN_CHARS) return;
     const ctrl = new AbortController();
     const timer = setTimeout(async () => {
       try {
         const found = await searchUsers(term, ctrl.signal);
+        if (ctrl.signal.aborted) return;
         setResults(found);
         setSearchError(null);
         setStatus("ready");
@@ -216,7 +221,14 @@ export default function ExistingUserTab({ treeId, plan, relationText, onBack, on
         id="ap-user-search"
         autoFocus
         value={q}
-        onChange={(e) => setQ(e.target.value)}
+        onChange={(e) => {
+          const value = e.target.value;
+          setQ(value);
+          setSelectedId(null);
+          setResults([]);
+          setSearchError(null);
+          setStatus(value.trim().length < MIN_CHARS ? "idle" : "loading");
+        }}
         maxLength={100}
         placeholder="Asha, asha@example.com, or FS-2048"
         autoComplete="off"

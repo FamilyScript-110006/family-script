@@ -1,16 +1,20 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import AddRelationshipForm from "./AddRelationshipForm";
+import { createTreeConnection } from "@/lib/tree/person-api";
+import { parentKinds } from "@/lib/tree/relation-map";
 import type { ApiRelationship } from "@/lib/tree/types";
 import type { Person, TreeModel } from "@/lib/tree/layout";
 
-type DerivedRelationship = { nodeId: string; label: string; viaMarriage: boolean };
+import { loadDerivedRelationships, type DerivedRelationship } from "@/lib/tree/derived-relationships";
 
 type Props = {
   treeId: string;
   person: Person;
   model: TreeModel;
   rels: ApiRelationship[];
+  canEdit: boolean;
   onChanged: () => void;
   supportsDerivedRelationships: boolean;
 };
@@ -38,6 +42,7 @@ async function request(url: string, method: string, body?: unknown) {
 }
 
 function relationshipLabel(type: string, label?: string | null) {
+  if (label) return label;
   if (type === "PARENT") return "Parent / child";
   if (type === "SPOUSE") return "Spouse";
   if (type === "PARTNER") return "Partner";
@@ -47,29 +52,20 @@ function relationshipLabel(type: string, label?: string | null) {
   return type.toLowerCase();
 }
 
-function isDerivedRelationship(value: unknown): value is DerivedRelationship {
-  if (!value || typeof value !== "object") return false;
-  const relationship = value as Record<string, unknown>;
-  return (
-    typeof relationship.nodeId === "string" &&
-    typeof relationship.label === "string" &&
-    typeof relationship.viaMarriage === "boolean"
-  );
-}
-
 export default function ConnectionsTab({
   treeId,
   person,
   model,
   rels,
+  canEdit,
   onChanged,
   supportsDerivedRelationships,
 }: Props) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const [targetId, setTargetId] = useState("");
   const [type, setType] = useState<string>("CHILD");
   const [direction, setDirection] = useState<"target-parent" | "target-child">("target-parent");
+  const [parentKind, setParentKind] = useState("");
   const [label, setLabel] = useState("");
   const [notes, setNotes] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -108,25 +104,9 @@ export default function ConnectionsTab({
 
     const loadDiscoveredRelationships = async () => {
       try {
-        const response = await fetch(
-          `/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(person.id)}/derived-relationships`,
-          { credentials: "same-origin" },
-        );
-        const json = await response.json().catch(() => null);
-        if (!response.ok) {
-          throw new Error(json?.message ?? "Could not discover this person's relationships.");
-        }
-
-        const relationships = json?.data?.relationships;
-        const validRelationships = Array.isArray(relationships)
-          ? relationships.filter(isDerivedRelationship)
-          : null;
-        if (!validRelationships || validRelationships.length !== relationships.length) {
-          throw new Error("The discovered relationships response was invalid.");
-        }
-
+        const relationships = await loadDerivedRelationships(treeId, person.id);
         if (active) {
-          setDiscovery({ key: discoveryKey, relationships: validRelationships, error: null });
+          setDiscovery({ key: discoveryKey, relationships, error: null });
         }
       } catch (discoveryFailure) {
         if (active) {
@@ -151,9 +131,10 @@ export default function ConnectionsTab({
   const personName = (id: string) => model.people.find((p) => p.id === id)?.name ?? "Unknown person";
   const describe = (r: ApiRelationship) => {
     if (r.type === "PARENT") {
-      return r.sourceNodeId === person.id
-        ? `${person.name} is parent of ${personName(r.targetNodeId)}`
-        : `${personName(r.sourceNodeId)} is parent of ${person.name}`;
+      const role = (r.label ?? "Parent").toLowerCase();
+      const kind = r.parentKind?.toLowerCase();
+      const title = kind === "step" ? "step" + role : [kind,role].filter(Boolean).join(" ");
+      return personName(r.sourceNodeId) + " is the " + title + " of " + personName(r.targetNodeId);
     }
     if (r.type === "GUARDIAN") {
       return r.sourceNodeId === person.id
@@ -164,48 +145,39 @@ export default function ConnectionsTab({
   };
 
   const resetForm = () => {
-    setAdding(false); setEditing(null); setTargetId(""); setType("CHILD");
+    setAdding(false); setEditing(null); setType("CHILD");
     setDirection("target-parent"); setLabel(""); setNotes(""); setStartDate("");
     setEndDate(""); setError(null);
   };
 
-  const addRelationship = async () => {
-    if (!targetId || targetId === person.id) {
-      return setError("Choose another person.");
-    }
-
-    const sourceNodeId = type === "PARENT"
-      ? person.id
-      : type === "CHILD" || (type === "GUARDIAN" && direction === "target-parent")
-        ? targetId
-        : person.id;
-    const targetNodeId = type === "PARENT"
-      ? targetId
-      : type === "CHILD"
-        ? person.id
-        : type === "GUARDIAN" && direction === "target-parent"
-          ? person.id
-          : targetId;
-    if (type === "OTHER" && !label.trim()) return setError("Add a description for this connection.");
-    setBusy(true); setError(null);
-    try {
-      await request(`/api/trees/${treeId}/relationships`, "POST", {
-        sourceNodeId, targetNodeId, type: type === "CHILD" ? "PARENT" : type,
-        ...(type === "OTHER" ? { label: label.trim() } : {}),
-        ...(notes.trim() ? { notes: notes.trim() } : {}),
-        ...(startDate ? { startDate } : {}), ...(endDate ? { endDate } : {}),
-      });
-      resetForm(); onChanged();
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not add relationship."); }
-    finally { setBusy(false); }
+  const editedConnection = (r: ApiRelationship) => {
+    const other = otherId(r);
+    const parent = type === "PARENT" || type === "CHILD";
+    const directional = parent || type === "GUARDIAN";
+    const reverse = type === "CHILD" || (type === "GUARDIAN" && direction === "target-parent");
+    return {
+      sourceNodeId: directional ? (reverse ? other : person.id) : r.sourceNodeId,
+      targetNodeId: directional ? (reverse ? person.id : other) : r.targetNodeId,
+      type: parent ? "PARENT" : type,
+      label: label.trim() || undefined,
+      parentKind: parent ? parentKind || undefined : undefined,
+    };
   };
 
-  const saveMetadata = async (id: string) => {
+  const saveRelationship = async (r: ApiRelationship) => {
+    const { id } = r;
+    const connection = editedConnection(r);
+    if (type === "OTHER" && !connection.label) return setError("Describe the connection.");
+    if (startDate && endDate && endDate < startDate) return setError("End date must be on or after the start date.");
+    const changed = connection.type !== r.type || connection.sourceNodeId !== r.sourceNodeId ||
+      connection.label !== (r.label ?? undefined) || connection.parentKind !== (r.parentKind ?? undefined);
     setBusy(true); setError(null);
     try {
       await request(`/api/trees/${treeId}/relationships/${id}`, "PATCH", {
-        notes: notes.trim(), ...(startDate ? { startDate } : {}),
-        ...(endDate ? { endDate } : {}),
+        connection: changed ? connection : undefined,
+        notes: notes.trim(),
+        startDate: startDate === (r.startDate?.slice(0, 10) ?? "") ? undefined : startDate || null,
+        endDate: endDate === (r.endDate?.slice(0, 10) ?? "") ? undefined : endDate || null,
       });
       resetForm(); onChanged();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not update relationship."); }
@@ -223,6 +195,11 @@ export default function ConnectionsTab({
   };
 
   const beginEdit = (r: ApiRelationship) => {
+    setAdding(false);
+    setType(r.type === "PARENT" && r.targetNodeId === person.id ? "CHILD" : r.type);
+    setDirection(r.sourceNodeId === person.id ? "target-child" : "target-parent");
+    setParentKind(r.parentKind ?? "");
+    setLabel(r.label ?? "");
     setEditing(r.id); setNotes(r.notes ?? "");
     setStartDate(r.startDate ? r.startDate.slice(0, 10) : "");
     setEndDate(r.endDate ? r.endDate.slice(0, 10) : "");
@@ -238,8 +215,28 @@ export default function ConnectionsTab({
         <h3 className="futura-medium text-[12px] uppercase tracking-[0.22em] text-soft-ivory/55">Connections</h3>
         <p className="futura-light mt-1 text-[13px] text-soft-ivory/55">A person can have several relationships at once.</p>
       </div>
-      <button type="button" className={button} onClick={() => { resetForm(); setAdding(true); }}>+ Add relationship</button>
+      {canEdit && <button type="button" className={button} disabled={busy || adding} aria-expanded={adding} onClick={() => { resetForm(); setAdding(true); }}>+ Add relationship</button>}
     </div>
+
+    {adding && (
+      <AddRelationshipForm
+        person={person}
+        people={people}
+        rels={rels}
+        busy={busy}
+        onCancel={resetForm}
+        onSave={async (payload) => {
+          setBusy(true);
+          try {
+            await createTreeConnection(treeId, payload);
+            resetForm();
+            onChanged();
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    )}
 
     {related.length === 0 &&
       !adding &&
@@ -263,19 +260,61 @@ export default function ConnectionsTab({
               {r.status ? ` · ${r.status.toLowerCase()}` : ""}
             </p>
           </div>
-          <div className="flex shrink-0 gap-2">
-            <button type="button" className={button} onClick={() => beginEdit(r)}>Edit</button>
-            <button type="button" className={`${button} text-[#e5a0b4]`} disabled={busy} onClick={() => void remove(r)}>Remove</button>
-          </div>
+          {canEdit && <div className="flex shrink-0 gap-2">
+            <button type="button" className={button} disabled={busy || adding} onClick={() => beginEdit(r)}>Edit</button>
+            <button type="button" className={`${button} text-[#e5a0b4]`} disabled={busy || adding} onClick={() => void remove(r)}>Remove</button>
+          </div>}
         </div>
         {editing === r.id && <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
-          <p className="text-[12px] text-soft-ivory/60">Edit dates and notes. To change the people or relationship type, remove this connection and add the corrected one.</p>
+          <label className="block text-[12px] text-soft-ivory/65">
+            Relationship of {person.name} to {personName(otherId(r))}
+            <select className={field} value={type} onChange={(e) => {
+              setType(e.target.value);
+              setLabel("");
+              setParentKind("");
+              setError(null);
+            }}>
+              {TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+          </label>
+          {(type === "PARENT" || type === "CHILD") && (
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-[12px] text-soft-ivory/65">Parent role
+                <select className={field} value={label} onChange={(e) => setLabel(e.target.value)}>
+                  <option value="">Parent</option>
+                  <option>Mother</option>
+                  <option>Father</option>
+                </select>
+              </label>
+              <label className="text-[12px] text-soft-ivory/65">Parent relationship
+                <select className={field} value={parentKind} onChange={(e) => setParentKind(e.target.value)}>
+                  <option value="">Unspecified</option>
+                  {Object.entries(parentKinds).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>
+            </div>
+          )}
+          {type === "GUARDIAN" && (
+            <label className="block text-[12px] text-soft-ivory/65">Guardian
+              <select className={field} value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}>
+                <option value="target-child">{person.name}</option>
+                <option value="target-parent">{personName(otherId(r))}</option>
+              </select>
+            </label>
+          )}
+          {type === "OTHER" && (
+            <label className="block text-[12px] text-soft-ivory/65">Describe the connection
+              <input className={field} value={label} maxLength={100} onChange={(e) => setLabel(e.target.value)} />
+            </label>
+          )}
+          {error && <p role="alert" className="text-[13px] text-[#f0a3b8]">{error}</p>}
+          <p aria-live="polite" className="text-sm text-[#efadc2]">{describe({ ...r, ...editedConnection(r) })}</p>
           <div className="grid grid-cols-2 gap-3">
             <label className="text-[12px] text-soft-ivory/65">Start date<input className={field} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} /></label>
             <label className="text-[12px] text-soft-ivory/65">End date<input className={field} type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} /></label>
           </div>
           <label className="block text-[12px] text-soft-ivory/65">Notes<textarea className={field} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={1000} /></label>
-          <div className="flex gap-2"><button type="button" className={button} disabled={busy} onClick={() => void saveMetadata(r.id)}>Save changes</button><button type="button" className={button} onClick={resetForm}>Cancel</button></div>
+          <div className="flex gap-2"><button type="button" className={button} disabled={busy} onClick={() => void saveRelationship(r)}>Save changes</button><button type="button" className={button} onClick={resetForm}>Cancel</button></div>
         </div>}
       </article>)}
     </div>
@@ -308,32 +347,6 @@ export default function ConnectionsTab({
       </section>
     )}
 
-    {adding && <div className="rounded-2xl border border-[#b4506f]/40 bg-[#5a1b3a]/15 p-4">
-      <h4 className="futura-medium text-[16px]">Add a connection</h4>
-      <div className="mt-3 space-y-3">
-        <label className="block text-[12px] text-soft-ivory/65">Relationship type<select className={field} value={type} onChange={(e) => setType(e.target.value)}>{TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></label>
-        {type === "PARENT" || type === "CHILD" ? <>
-          <label className="block text-[12px] text-soft-ivory/65">{type === "PARENT" ? "Child" : "Parent"}<select className={field} value={targetId} onChange={(e) => setTargetId(e.target.value)}><option value="">Select a {type === "PARENT" ? "child" : "parent"}</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <p aria-live="polite" className="text-[12px] text-soft-ivory/55">
-            {targetId
-              ? type === "PARENT"
-                ? `${person.name} is parent of ${personName(targetId)}.`
-                : `${personName(targetId)} is parent of ${person.name}.`
-              : `Choose the ${type === "PARENT" ? "child" : "parent"} for this connection.`}
-          </p>
-        </> : <>
-          <label className="block text-[12px] text-soft-ivory/65">Person<select className={field} value={targetId} onChange={(e) => setTargetId(e.target.value)}><option value="">Select a person</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          {type === "GUARDIAN" && <label className="block text-[12px] text-soft-ivory/65">Who is the guardian?<select className={field} value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}><option value="target-parent">{personName(targetId) || "Selected person"} is guardian of {person.name}</option><option value="target-child">{person.name} is guardian of {personName(targetId) || "selected person"}</option></select></label>}
-        </>}
-        {type === "OTHER" && <label className="block text-[12px] text-soft-ivory/65">Describe the connection<input className={field} value={label} onChange={(e) => setLabel(e.target.value)} maxLength={100} placeholder="e.g. Godparent" /></label>}
-        <div className="grid grid-cols-2 gap-3">
-          <label className="text-[12px] text-soft-ivory/65">Start date<input className={field} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} /></label>
-          <label className="text-[12px] text-soft-ivory/65">End date<input className={field} type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} /></label>
-        </div>
-        {error && <p role="alert" className="text-[13px] text-[#f0a3b8]">{error}</p>}
-        <div className="flex gap-2"><button type="button" className={button} disabled={busy} onClick={() => void addRelationship()}>{busy ? "Saving…" : "Save connection"}</button><button type="button" className={button} onClick={resetForm}>Cancel</button></div>
-      </div>
-    </div>}
-    {error && !adding && <p role="alert" className="text-[13px] text-[#f0a3b8]">{error}</p>}
+    {error && !adding && !editing && <p role="alert" className="text-[13px] text-[#f0a3b8]">{error}</p>}
   </section>;
 }

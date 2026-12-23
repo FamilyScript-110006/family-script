@@ -31,7 +31,7 @@ export default function AcceptTreeInvitation({ token }: { token: string }) {
         throw new Error("Invitation accepted, but the tree could not be opened.");
       }
 
-      router.replace(`/tree?treeId=${encodeURIComponent(treeId)}`);
+      router.replace(`/tree?connect=1&treeId=${encodeURIComponent(treeId)}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not accept this invitation.");
     } finally {
@@ -45,7 +45,7 @@ export default function AcceptTreeInvitation({ token }: { token: string }) {
         <p className="text-xs uppercase tracking-[0.24em] text-[#c48a9c]">FamilyScript invitation</p>
         <h1 className="mt-4 font-serif text-3xl">Join a family tree</h1>
         <p className="mt-4 text-sm leading-6 text-soft-ivory/75">
-          Accepting gives you access to the invited tree. It does not merge or copy tree data.
+          Join this tree, then choose whether to connect it to your own family tree.
         </p>
 
         {error && (

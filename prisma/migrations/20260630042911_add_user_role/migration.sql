@@ -2,7 +2,7 @@
 CREATE TYPE "UserRole" AS ENUM ('USER', 'ADMIN', 'SUPER_ADMIN');
 
 -- AlterTable
-ALTER TABLE "user" ADD COLUMN     "role" "UserRole" NOT NULL DEFAULT 'USER';
+ALTER TABLE "users" ADD COLUMN     "role" "UserRole" NOT NULL DEFAULT 'USER';
 
 -- CreateIndex
-CREATE INDEX "user_role_idx" ON "user"("role");
+CREATE INDEX "users_role_idx" ON "users"("role");

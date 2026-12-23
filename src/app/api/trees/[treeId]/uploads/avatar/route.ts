@@ -20,9 +20,8 @@ const UPLOAD_LIMIT = { limit: 20, windowSeconds: 60 };
  * POST /api/trees/[treeId]/uploads/avatar   (multipart/form-data, field "file")
  * -> { url }
  *
- * Only stores the image and returns its URL. Saving that URL on a person is a
- * separate step (create person with avatarUrl, or PATCH the node), so the
- * existing node validation and permissions stay the single path for that.
+ * Stores the image and returns its URL. The URL is then saved on a person
+ * directly by an editor or attached to a pending contributor suggestion.
  */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ treeId: string }> }) {
   try {
@@ -33,8 +32,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
     const { treeId } = treeIdSchema.parse(await params);
 
-    // Same permission as editing people in this tree (OWNER / ADMIN / EDITOR).
-    await treeService.assertCanEditTree(treeId, session.user.id, "add photos to this tree");
+    // Contributors may upload a photo to attach to a pending profile suggestion.
+    await treeService.assertCanUploadProfileSuggestion(treeId, session.user.id);
 
     const limited = hitRateLimit(`avatar-upload:${session.user.id}`, UPLOAD_LIMIT.limit, UPLOAD_LIMIT.windowSeconds);
     if (limited.limited) return rateLimitedResponse(limited.retryAfterSeconds);

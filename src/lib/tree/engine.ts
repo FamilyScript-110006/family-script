@@ -2,31 +2,34 @@ import {
   Application,
   Assets,
   Circle,
+  ColorMatrixFilter,
   Container,
   Graphics,
   Sprite,
   Text,
 } from "pixi.js";
 
-import { NODE_R, generationLabel, type Edge, type Person, type TreeModel } from "./layout";
+import { relationshipLines } from "./relationship-lines";
+import { relationLabel } from "./profile-utils";
+import { COL_GAP, NODE_R, generationLabel, type Edge, type Person, type TreeModel } from "./layout";
 import { cameraCenteredOn, viewportRect, type MinimapSnapshot } from "./minimap";
 
 const FONT = "Futura, Arial, sans-serif";
-const MIN_ZOOM = 0.35;
+const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 2.2;
 /** how much of the smaller screen side must keep showing part of the tree */
 const PAN_MARGIN_RATIO = 0.3;
 
 // ---- Slice 7: generation-lane dragging
 /** minimum centre-to-centre distance between two people in the same row */
-const MIN_GAP = 2 * NODE_R + 16;
+const MIN_GAP = COL_GAP;
+const HANDLE_Y = NODE_R + 86;
 /** how far past the outermost person a row may extend */
 const EDGE_PAD = 200;
 /** vertical wobble while dragging: damping factor and max pixels */
 const WOBBLE_DAMP = 0.1;
 const WOBBLE_MAX = 4;
 const SNAP_MS = 150;
-const PUSH_MS = 120;
 const RESET_MS = 250;
 
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
@@ -45,6 +48,7 @@ type DragState = {
   right: string[];
   minX: number;
   maxX: number;
+  limitX?: number;
 };
 
 const COLORS = {
@@ -54,10 +58,9 @@ const COLORS = {
   ringGlow: 0x5a1b3a,
   disc: 0x282027,
   silhouette: 0xd6c4c9,
-  blood: 0xb5a0aa,
-  partner: 0xc8b5bf,
+
   name: 0xe9e7da,
-  years: 0x9a8590,
+  years: 0xc7afb9,
   gutter: 0x8a6577,
 };
 
@@ -65,6 +68,7 @@ type NodeView = {
   person: Person;
   box: Container;
   ring: Graphics;
+  relationship: Text;
   /** computed layout x (before any user offset) */
   baseX: number;
   /** computed layout y: the row this person lives in */
@@ -89,13 +93,12 @@ export type EngineHandlers = {
 export class TreeEngine {
   private app = new Application();
   private world = new Container();
-  private solid = new Graphics();
-  private dotted = new Graphics();
+  private wires = new Map<Edge["line"], Graphics>();
   private labelLayer = new Container();
   private edgeLabels = new Map<string, Text>();
   private gutter = new Container();
   private views = new Map<string, NodeView>();
-  private addHandles = new Map<string, { box: Container; line: Graphics }>();
+  private addHandles = new Map<string, Container>();
   private gutterLabels = new Map<number, Text>();
   private visible: Set<string> | null = null;
   private selected: string | null = null;
@@ -168,7 +171,12 @@ export class TreeEngine {
     stage.eventMode = "static";
     stage.hitArea = this.app.screen;
 
-    this.world.addChild(this.solid, this.dotted, this.labelLayer);
+    for (const type of Object.keys(relationshipLines) as Edge["line"][]) {
+      const graphic = new Graphics();
+      this.wires.set(type,graphic);
+      this.world.addChild(graphic);
+    }
+    this.world.addChild(this.labelLayer);
     stage.addChild(this.world, this.gutter);
 
     this.buildGutter();
@@ -286,6 +294,11 @@ export class TreeEngine {
         .then((tex) => {
           if (this.destroyed || box.destroyed) return;
           const s = new Sprite(tex);
+          if (p.deceased) {
+            const grayscale = new ColorMatrixFilter();
+            grayscale.desaturate();
+            s.filters = [grayscale];
+          }
           const d = (NODE_R - 4) * 2;
           s.anchor.set(0.5);
           s.scale.set(d / Math.min(tex.width, tex.height));
@@ -302,20 +315,36 @@ export class TreeEngine {
       style: { fontFamily: FONT, fontSize: 12, fill: COLORS.name, align: "center" },
       resolution: 2,
     });
+    // Leave enough room for the hover scale. The full name remains in the hover card.
+    const letters = Array.from(p.name);
+    while (name.width > MIN_GAP - 18 && letters.length > 1) {
+      letters.splice(Math.max(1, Math.floor(letters.length * (MIN_GAP - 24) / name.width)));
+      name.text = letters.join("") + "\u2026";
+    }
     name.anchor.set(0.5, 0);
     name.y = NODE_R + 8;
     box.addChild(name);
 
-    if (p.isMe) {
-      const you = new Text({
-        text: "YOU",
-        style: { fontFamily: FONT, fontSize: 9, fill: 0xe7c98f, align: "center", letterSpacing: 1 },
-        resolution: 2,
-      });
-      you.anchor.set(0.5, 0);
-      you.y = NODE_R + 25;
-      box.addChild(you);
-    }
+    const years = new Text({
+      text: p.years || "Year unknown",
+      style: { fontFamily: FONT, fontSize: 11, fill: COLORS.years, align: "center" },
+      resolution: 2,
+    });
+    years.anchor.set(0.5, 0);
+    years.y = NODE_R + 25;
+
+    const relationship = new Text({
+      text: p.isMe ? "YOU" : "",
+      style: {
+        fontFamily: FONT, fontSize: 11, align: "center",
+        fill: p.isMe ? COLORS.ringMe : 0xd9bcc9,
+        wordWrap: true, wordWrapWidth: MIN_GAP - 20, breakWords: true,
+      },
+      resolution: 2,
+    });
+    relationship.anchor.set(0.5, 0);
+    relationship.y = NODE_R + 40;
+    box.addChild(years, relationship);
 
     box.on("pointerover", (e) => {
       box.scale.set(1.06);
@@ -353,15 +382,22 @@ export class TreeEngine {
     });
 
     this.world.addChild(box);
-    const view: NodeView = { person: p, box, ring, baseX: p.x, homeY: p.y, tx: p.x };
+    const view: NodeView = { person: p, box, ring, relationship, baseX: p.x, homeY: p.y, tx: p.x };
     this.views.set(p.id, view);
     this.paintRing(view);
   }
 
-  private createAddHandle(p: Person) {
-    const line = new Graphics();
-    this.world.addChild(line);
+  /** Update captions without recreating the canvas or resetting the camera. */
+  setViewerLabels(labels: Map<string, string> | null) {
+    for (const { person, relationship } of this.views.values()) {
+      if (person.isMe) continue;
+      relationship.text = relationLabel(this.model, labels, person) ?? (labels ? "Relationship unknown" : "");
+      relationship.scale.set(1);
+      if (relationship.height > 30) relationship.scale.set(30 / relationship.height);
+    }
+  }
 
+  private createAddHandle(p: Person) {
     const box = new Container();
     box.eventMode = "static";
     box.cursor = "pointer";
@@ -396,22 +432,16 @@ export class TreeEngine {
     });
 
     this.world.addChild(box);
-    this.addHandles.set(p.id, { box, line });
+    this.addHandles.set(p.id, box);
   }
 
   private drawAddHandles() {
     for (const [personId, handle] of this.addHandles) {
       const view = this.views.get(personId);
       if (!view) continue;
-      handle.box.x = view.box.x;
-      handle.box.y = view.box.y + NODE_R + 42;
-      handle.box.visible = this.isShown(personId);
-      handle.line.clear();
-      if (!handle.box.visible) continue;
-      handle.line
-        .moveTo(view.box.x, view.box.y + NODE_R)
-        .lineTo(handle.box.x, handle.box.y - 10)
-        .stroke({ color: COLORS.ringLiving, width: 1, alpha: 0.45 });
+      handle.x = view.box.x;
+      handle.y = view.box.y + HANDLE_Y;
+      handle.visible = this.isShown(personId);
     }
   }
 
@@ -429,13 +459,22 @@ export class TreeEngine {
     v.ring
       .circle(0, 0, NODE_R + 2)
       .stroke({ color: COLORS.ringGlow, width: selected ? 6 : 4, alpha: selected ? 0.2 : 0.14 });
-    v.ring
-      .circle(0, 0, NODE_R)
-      .stroke({ color, width: selected ? 1.5 : 1, alpha: selected ? 0.9 : 0.6 });
+    const unknown = !v.person.years || v.person.years.startsWith("?");
+    if (unknown) {
+      const step = Math.PI / 16;
+      for (let i=0; i<32; i++) {
+        const angle = i*step;
+        v.ring.moveTo(NODE_R*Math.cos(angle),NODE_R*Math.sin(angle))
+          .arc(0,0,NODE_R,angle,angle+step*0.55);
+      }
+      v.ring.stroke({color:0xccacbf,width:1.5,alpha:0.9});
+    } else {
+      v.ring.circle(0,0,NODE_R).stroke({color,width:selected ? 1.5 : 1,alpha:selected ? 0.9 : 0.6});
+    }
     if (selected || v.person.isMe) {
       v.ring
         .circle(0, 0, NODE_R + 5)
-        .stroke({ color, width: 0.75, alpha: selected ? 0.4 : 0.2 });
+        .stroke({ color, width: v.person.isMe ? 2 : 1, alpha: v.person.isMe ? 1 : 0.5 });
     }
   }
 
@@ -527,10 +566,19 @@ export class TreeEngine {
     d.maxX = max + EDGE_PAD;
 
     const row = [...this.views.values()]
-      .filter((o) => o !== v && o.person.gen === v.person.gen && this.isShown(o.person.id))
+      .filter((o) => o !== v && o.person.gen === v.person.gen)
       .sort((a, b) => a.tx - b.tx || a.person.id.localeCompare(b.person.id));
     d.left = row.filter((o) => o.tx < v.tx || (o.tx === v.tx && o.person.id < v.person.id)).reverse().map((o) => o.person.id);
     d.right = row.filter((o) => !d.left.includes(o.person.id)).map((o) => o.person.id);
+
+    // Keep a half-column clear on each side of the family axis.
+    if (v.person.side < 0) {
+      const inner = d.right.filter(id => this.views.get(id)!.person.side < 0);
+      d.limitX = -(inner.length + 0.5) * MIN_GAP;
+    } else if (v.person.side > 0) {
+      const inner = d.left.filter(id => this.views.get(id)!.person.side > 0);
+      d.limitX = (inner.length + 0.5) * MIN_GAP;
+    }
   }
 
   /**
@@ -540,6 +588,7 @@ export class TreeEngine {
    */
   private resolveDrag(d: DragState, desired: number) {
     let x = clamp(desired, d.minX, d.maxX);
+    if (d.limitX !== undefined) x = d.limitX < 0 ? Math.min(x,d.limitX) : Math.max(x,d.limitX);
 
     const chain = (ids: string[], dir: 1 | -1) => {
       const out: Array<[string, number]> = [];
@@ -586,7 +635,9 @@ export class TreeEngine {
       const n = this.views.get(id)!;
       if (Math.abs(n.tx - to) < 0.01) continue;
       n.tx = to;
-      this.animateX(id, to, PUSH_MS);
+      this.tweensX.delete(id);
+      n.box.x = to;
+      this.syncPerson(n);
     }
     this.syncPerson(v);
     this.drawEdges();
@@ -627,20 +678,32 @@ export class TreeEngine {
     }
     if (!applied && !stale) return;
 
-    // one no-overlap pass per row, in case the new layout collides with saved offsets
+    // Constrain each branch before resolving collisions.
     let changed = stale;
     const rows = new Map<number, NodeView[]>();
     for (const v of this.views.values()) {
       (rows.get(v.person.gen) ?? rows.set(v.person.gen, []).get(v.person.gen)!).push(v);
     }
     for (const row of rows.values()) {
-      row.sort((a, b) => a.tx - b.tx || a.person.id.localeCompare(b.person.id));
-      for (let i = 1; i < row.length; i++) {
-        const min = row[i - 1].tx + MIN_GAP;
-        if (row[i].tx < min) {
-          row[i].tx = min;
-          row[i].box.x = min;
-          this.syncPerson(row[i]);
+      // Restore in computed order, even if offsets came from a different layout.
+      row.sort((a,b) => a.baseX - b.baseX);
+      let lower = MIN_GAP / 2;
+      for (const v of row) {
+        if (v.person.side !== 1) continue;
+        v.tx = Math.max(v.tx, lower);
+        lower = v.tx + MIN_GAP;
+      }
+      let upper = Infinity;
+      for (let i=row.length-1; i>=0; i--) {
+        const v = row[i];
+        if (v.person.side < 0) upper = Math.min(upper, -MIN_GAP/2);
+        v.tx = Math.min(v.tx,upper);
+        upper = v.tx - MIN_GAP;
+      }
+      for (const v of row) {
+        if (v.box.x !== v.tx) {
+          v.box.x = v.tx;
+          this.syncPerson(v);
           changed = true;
         }
       }
@@ -666,135 +729,160 @@ export class TreeEngine {
     return !this.visible || this.visible.has(id);
   }
 
+  // Dash lengths are measured along the path, including the bends above partners.
+  private path(type: Edge["line"], points: [number,number][]) {
+    const graphic = this.wires.get(type)!;
+    const {dash, double} = relationshipLines[type];
+    for (const offset of double ? [-2,2] : [0]) {
+      let phase = 0;
+      graphic.moveTo(points[0][0], points[0][1]+offset);
+      for (let i=1;i<points.length;i++) {
+        const [x,y] = points[i-1];
+        const [toX,toY] = points[i];
+        if (!dash) {
+          graphic.lineTo(toX,toY+offset);
+          continue;
+        }
+        const dx=toX-x, dy=toY-y, length=Math.hypot(dx,dy);
+        const period=dash[0]+dash[1];
+        for (let distance=0; distance<length;) {
+          const ink=phase<dash[0];
+          const boundary=ink ? dash[0] : period;
+          const amount=Math.min(length-distance,boundary-phase);
+          distance+=amount;
+          const t=distance/length;
+          if (ink) graphic.lineTo(x+t*dx,y+t*dy);
+          else graphic.moveTo(x+t*dx,y+t*dy);
+          phase+=amount;
+          if (phase>=period-1e-8) phase=0;
+          else if (Math.abs(phase-dash[0])<1e-8) phase=dash[0];
+        }
+      }
+    }
+  }
+
   private drawEdges() {
-    this.solid.clear();
-    this.dotted.clear();
+    for (const graphic of this.wires.values()) graphic.clear();
     const R = NODE_R;
 
     for (const [, t] of this.edgeLabels) t.visible = false;
+    const lanes = new Map<number, number[]>();
+    const links = this.model.edges.filter(e => e.kind !== "blood")
+      .map(e => ({e, a:this.views.get(e.from)?.person, b:this.views.get(e.to)?.person}))
+      .sort((u,v) => Math.min(u.a?.x ?? 0,u.b?.x ?? 0) - Math.min(v.a?.x ?? 0,v.b?.x ?? 0));
 
-    for (const e of this.model.edges) {
-      if (!this.isShown(e.from) || !this.isShown(e.to)) continue;
-      const a = this.views.get(e.from)?.person;
-      const b = this.views.get(e.to)?.person;
-      if (!a || !b) continue;
-
-      if (e.kind === "partner") this.dottedLine(a, b);
-      else if (e.kind === "other") {
-        this.dottedLine(a, b);
-        if (e.label) this.placeEdgeLabel(e, a, b);
+    for (const {e,a,b} of links) {
+      if (!a || !b || !this.isShown(e.from) || !this.isShown(e.to)) continue;
+      let lift = 0;
+      if (a.gen === b.gen && (e.kind === "sibling" || Math.abs(a.x-b.x) >= 2*MIN_GAP-1)) {
+        const ends = lanes.get(a.gen) ?? [];
+        const start = Math.min(a.x,b.x);
+        const free = ends.findIndex(end => end + 12 < start);
+        const lane = free < 0 ? ends.length : free;
+        ends[lane] = Math.max(a.x,b.x);
+        lanes.set(a.gen, ends);
+        lift = NODE_R + 19 + lane*20;
       }
-      else if (e.kind !== "blood") this.curve(e, a, b, R);
+      if (e.kind === "sibling") {
+        const y = Math.min(a.y,b.y) - lift;
+        this.path(e.line,[[a.x,a.y-R],[a.x,y],[b.x,y],[b.x,b.y-R]]);
+      } else {
+        this.drawLink(e.line,a,b,lift);
+        if (e.label && (e.kind === "other" || !["Spouse","Partner","Married","Partnered"].includes(e.label))) {
+          this.placeEdgeLabel(e,a,b,lift);
+        }
+      }
     }
 
-    this.drawMergedBloodBranches(R);
+    this.drawParentBranches(R);
 
     this.drawAddHandles();
-    this.solid.stroke({ color: COLORS.blood, width: 1.5, alpha: 0.65 });
-    this.dotted.stroke({ color: COLORS.partner, width: 1.3, alpha: 0.6 });
+    for (const [type,graphic] of this.wires) {
+      const style = relationshipLines[type];
+      graphic.stroke({ color:style.color, width:style.double ? 1.5 : 2, cap:"round", join:"round", alpha:0.92 });
+    }
     // drawEdges runs whenever a person moves (drag, tween, reset), so the minimap follows too
     this.notifyView();
   }
 
-  private drawMergedBloodBranches(R: number) {
-    const parentsByChild = new Map<string, Person[]>();
-
+  private drawParentBranches(R: number) {
+    // Only merge parents and siblings with matching relationship styles.
+    type Branch = {line:Edge["line"]; parents:Person[]; children:Person[]};
+    const byChild = new Map<string,Map<Edge["line"],Person[]>>();
     for (const edge of this.model.edges) {
-      if (edge.kind !== "blood") continue;
-      if (!this.isShown(edge.from) || !this.isShown(edge.to)) continue;
+      if (edge.kind !== "blood" || !this.isShown(edge.from) || !this.isShown(edge.to)) continue;
       const parent = this.views.get(edge.from)?.person;
-      const child = this.views.get(edge.to)?.person;
-      if (!parent || !child) continue;
-      const parents = parentsByChild.get(child.id) ?? [];
-      if (!parents.some((person) => person.id === parent.id)) parents.push(parent);
-      parentsByChild.set(child.id, parents);
+      if (!parent || !this.views.has(edge.to)) continue;
+      const styles = byChild.get(edge.to) ?? new Map<Edge["line"],Person[]>();
+      const parents = styles.get(edge.line) ?? [];
+      if (!parents.includes(parent)) parents.push(parent);
+      styles.set(edge.line,parents);
+      byChild.set(edge.to,styles);
     }
 
-    const groups = new Map<string, { parents: Person[]; children: Person[] }>();
-    for (const [childId, parents] of parentsByChild) {
-      const child = this.views.get(childId)?.person;
-      if (!child) continue;
-      const key = parents.map((parent) => parent.id).sort().join("|");
-      const group = groups.get(key) ?? { parents, children: [] };
-      if (!group.children.some((person) => person.id === child.id)) group.children.push(child);
-      groups.set(key, group);
+    const groups = new Map<string,Branch>();
+    for (const [id,styles] of byChild) {
+      const child = this.views.get(id)!.person;
+      for (const [line,parents] of styles) {
+        const key = [line,...parents.map(p=>p.id).sort()].join("|");
+        const group = groups.get(key) ?? {line,parents,children:[]};
+        group.children.push(child);
+        groups.set(key,group);
+      }
+    }
+    function port(child:Person,line:Edge["line"]) {
+      const types = [...byChild.get(child.id)!.keys()].sort();
+      return child.x + (types.indexOf(line)-(types.length-1)/2)*10;
     }
 
-    /** Use the resting row for branch curves so they do not wobble while a node moves. */
-    const home = (p: Person) => this.views.get(p.id)?.homeY ?? p.y;
-
-    for (const { parents, children } of groups.values()) {
-      children.sort((a, b) => a.x - b.x);
-      parents.sort((a, b) => a.x - b.x);
-
-      if (parents.length === 1 && children.length === 1) {
-        const parent = parents[0];
-        const child = children[0];
-        this.curve({ id: "", from: parent.id, to: child.id, kind: "blood", label: "Parent" }, parent, child, R);
-        continue;
+    // Give overlapping families separate horizontal tracks between generations.
+    const lanes = new Map<number, number[]>();
+    const branches = [...groups.values()].map(({line,parents,children}) => {
+      const xs = [...parents,...children].map(p => p.x);
+      return {line,parents, children, left:Math.min(...xs), right:Math.max(...xs)};
+    }).sort((a,b) => a.left-b.left || a.right-b.right);
+    for (const {line,parents,children,left,right} of branches) {
+      const top = Math.max(...parents.map(p=>p.y));
+      const bottom = Math.min(...children.map(c=>c.y));
+      const ends = lanes.get(parents[0].gen) ?? [];
+      const free = ends.findIndex(end => end+12 < left);
+      const lane = free < 0 ? ends.length : free;
+      ends[lane] = right;
+      lanes.set(parents[0].gen,ends);
+      const track = top + HANDLE_Y + 25 + 46 * lane / (lane + 3);
+      const childTrack = Math.min(track, bottom-R-18);
+      const parentXs = parents.map(p=>p.x);
+      const lo = Math.min(...parentXs), hi = Math.max(...parentXs);
+      const junction = (lo+hi)/2;
+      // Start below the name and add button. Only adjacent couples can
+      // safely drop straight from the midpoint between their portraits.
+      if (parents.length === 2 && hi-lo < 2*MIN_GAP-1 && parents[0].gen===parents[1].gen &&
+          this.model.spousesOf.get(parents[0].id)?.includes(parents[1].id)) {
+        this.path(line,[[junction,top],[junction,childTrack]]);
+      } else {
+        for (const p of parents) {
+          this.path(line,[[p.x,p.y + HANDLE_Y + 11],[p.x,track]]);
+        }
+        if (hi>lo) this.path(line,[[lo,track],[hi,track]]);
+        if (track !== childTrack) this.path(line,[[junction,track],[junction,childTrack]]);
       }
-
-      const parentXs = parents.map((parent) => parent.x);
-      const parentBottom = Math.max(...parents.map((p) => home(p) + R));
-      const childTop = Math.min(...children.map((c) => home(c) - R));
-      const mergeX = parents.length === 1
-        ? parents[0].x
-        : parentXs.reduce((sum, x) => sum + x, 0) / parentXs.length;
-      const mergeY = parentBottom + 26;
-      const splitY = childTop - 28;
-
-      for (const parent of parents) {
-        this.curvePath(parent.x, parent.y + R, mergeX, mergeY);
-      }
-
-      this.curvePath(mergeX, mergeY, mergeX, splitY);
-
-      for (const child of children) {
-        this.curvePath(mergeX, splitY, child.x, child.y - R);
+      const xs = children.map(c=>port(c,line));
+      this.path(line,[[Math.min(junction,...xs),childTrack],[Math.max(junction,...xs),childTrack]]);
+      for (const c of children) {
+        const x=port(c,line);
+        this.path(line,[[x,childTrack],[x,c.y-Math.sqrt(R*R-(x-c.x)**2)]]);
       }
     }
   }
 
-  private curvePath(x1: number, y1: number, x2: number, y2: number) {
-    const middleY = (y1 + y2) / 2;
-    const height = y2 - y1;
-    if (Math.abs(x2 - x1) < 1) {
-      const bendX = x1 + Math.min(18, Math.abs(height) * 0.08);
-      this.solid
-        .moveTo(x1, y1)
-        .bezierCurveTo(x1, y1 + height / 3, bendX, middleY - height / 6, bendX, middleY)
-        .bezierCurveTo(bendX, middleY + height / 6, x2, y2 - height / 3, x2, y2);
-      return;
-    }
-
-    this.solid
-      .moveTo(x1, y1)
-      .bezierCurveTo(x1, middleY, x2, middleY, x2, y2);
-  }
-
-  private curve(e: Edge, a: Person, b: Person, R: number) {
-    // parent (a) above child (b): leave from the bottom, arrive at the top
-    const [top, bottom] = a.y <= b.y ? [a, b] : [b, a];
-    const x1 = top.x;
-    const y1 = top.y + R;
-    const x2 = bottom.x;
-    const y2 = bottom.y - R;
-    if (e.kind === "sibling" || Math.abs(a.y - b.y) < 1) {
-      // same row: gentle arc above
-      this.solid.moveTo(a.x, a.y - R).quadraticCurveTo((a.x + b.x) / 2, a.y - R - 40, b.x, b.y - R);
-      return;
-    }
-    this.curvePath(x1, y1, x2, y2);
-  }
-
-  private placeEdgeLabel(e: Edge, a: Person, b: Person) {
+  private placeEdgeLabel(e: Edge, a: Person, b: Person, lift: number) {
     let t = this.edgeLabels.get(e.id);
     const text = e.label ?? "";
 
     if (!t) {
       t = new Text({
         text,
-        style: { fontFamily: FONT, fontSize: 10, fill: 0xcbbbc1, align: "center" },
+        style: { fontFamily: FONT, fontSize: 10, fill: relationshipLines[e.line].color, align: "center" },
         resolution: 2,
       });
       t.anchor.set(0.5, 1);
@@ -803,9 +891,14 @@ export class TreeEngine {
     } else {
       t.text = text;
     }
-    const horizontal = e.kind === "sibling" || Math.abs(a.y - b.y) < 1;
+    t.visible = true;
+    const horizontal = a.gen === b.gen;
     if (horizontal) {
-      t.position.set((a.x + b.x) / 2, (a.y + b.y) / 2 - 8);
+      t.scale.set(1);
+      if (!lift && t.width > Math.abs(a.x - b.x) - 2 * (NODE_R + 6)) {
+        t.scale.set((Math.abs(a.x - b.x) - 2 * (NODE_R + 6)) / t.width);
+      }
+      t.position.set((a.x + b.x) / 2, (a.y + b.y) / 2 - lift - 4);
       t.rotation = 0;
     } else {
       const mx = (a.x + b.x) / 2;
@@ -817,7 +910,7 @@ export class TreeEngine {
     }
   }
 
-  private dottedLine(a: Person, b: Person) {
+  private drawLink(type:Edge["line"], a: Person, b: Person, lift: number) {
     const [l, r] = a.x <= b.x ? [a, b] : [b, a];
     const ang = Math.atan2(r.y - l.y, r.x - l.x);
     const x1 = l.x + Math.cos(ang) * (NODE_R + 4);
@@ -826,13 +919,15 @@ export class TreeEngine {
     const y2 = r.y - Math.sin(ang) * (NODE_R + 4);
     const len = Math.hypot(x2 - x1, y2 - y1);
     if (len <= 0) return;
-    const steps = Math.max(1, Math.floor(len / 9));
-    for (let i = 0; i < steps; i++) {
-      const t1 = i / steps;
-      const t2 = Math.min(t1 + 0.45 / steps, 1);
-      this.dotted.moveTo(x1 + (x2 - x1) * t1, y1 + (y2 - y1) * t1);
-      this.dotted.lineTo(x1 + (x2 - x1) * t2, y1 + (y2 - y1) * t2);
+    const yAt = (t: number) => y1 + (y2 - y1) * t -
+      lift * Math.sin(Math.PI / 2 * Math.min(1, Math.min(t, 1 - t) * len / (MIN_GAP / 2)));
+    const steps = lift ? Math.max(2,Math.ceil(len/8)) : 1;
+    const points: [number,number][]=[];
+    for (let i=0;i<=steps;i++) {
+      const t=i/steps;
+      points.push([x1+(x2-x1)*t,yAt(t)]);
     }
+    this.path(type,points);
   }
 
   // ----------------------------------------------------------------- gutter
@@ -878,7 +973,7 @@ export class TreeEngine {
       maxY = Math.max(maxY, v.box.y);
     }
     if (minX === Infinity) return { minX: 0, maxX: 0, minY: 0, maxY: 0 };
-    return { minX: minX - NODE_R, maxX: maxX + NODE_R, minY: minY - NODE_R, maxY: maxY + NODE_R + 40 };
+    return { minX: minX - NODE_R, maxX: maxX + NODE_R, minY: minY - NODE_R, maxY: maxY + HANDLE_Y + 12 };
   }
 
   /** The canvas can be dragged, but never so far that the tree leaves the screen. */
@@ -913,13 +1008,20 @@ export class TreeEngine {
     const b = this.bounds();
     const W = this.app.screen.width;
     const H = this.app.screen.height;
-    const padX = 140;
-    const padY = 130;
-    const bw = Math.max(b.maxX - b.minX, 1);
+    const padX = Math.min(140, W * 0.12);
+    const padY = Math.min(130, H * 0.16);
+    const viewer = this.model.meId ? this.views.get(this.model.meId) : undefined;
+    const midpoint = (b.minX + b.maxX) / 2;
+    const axis = viewer?.box.visible ? viewer.box.x : midpoint;
+    // Centre on You when both branches fit without excessive shrinkage.
+    const span = Math.max(b.maxX - b.minX, 1);
+    const balanced = 2 * Math.max(axis - b.minX, b.maxX - axis);
+    const centre = balanced <= span * 1.3 ? axis : midpoint;
+    const bw = Math.max(1, 2 * Math.max(centre - b.minX, b.maxX - centre));
     const bh = Math.max(b.maxY - b.minY, 1);
     const s = Math.min(1.1, Math.max(MIN_ZOOM, Math.min((W - padX * 2) / bw, (H - padY * 2) / bh)));
     this.world.scale.set(s);
-    this.world.x = W / 2 - ((b.minX + b.maxX) / 2) * s;
+    this.world.x = W / 2 - centre * s;
     this.world.y = H / 2 - ((b.minY + b.maxY) / 2) * s;
     this.clampPan();
     this.syncGutter();
@@ -937,27 +1039,6 @@ export class TreeEngine {
     this.syncGutter();
     this.notifyView();
     this.select(v.person.id);
-  }
-
-  getNodeAtClientPoint(clientX: number, clientY: number): string | null {
-    if (!this.ready) return null;
-    const rect = this.app.canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return null;
-
-    const local = this.world.toLocal({
-      x: (clientX - rect.left) * (this.app.screen.width / rect.width),
-      y: (clientY - rect.top) * (this.app.screen.height / rect.height),
-    });
-    const radius = NODE_R + 14;
-    let nearest: { id: string; distance: number } | null = null;
-    for (const [id, view] of this.views) {
-      if (!this.isShown(id)) continue;
-      const distance = Math.hypot(view.box.x - local.x, view.box.y - local.y);
-      if (distance <= radius && (!nearest || distance < nearest.distance)) {
-        nearest = { id, distance };
-      }
-    }
-    return nearest?.id ?? null;
   }
 
   /**
@@ -1001,7 +1082,7 @@ export class TreeEngine {
       const a = this.views.get(e.from)?.box;
       const c = this.views.get(e.to)?.box;
       if (!a || !c) continue;
-      lines.push({ x1: a.x, y1: a.y, x2: c.x, y2: c.y, dotted: e.kind === "partner" || e.kind === "other" });
+      lines.push({ x1: a.x, y1: a.y, x2: c.x, y2: c.y, dotted: !!relationshipLines[e.line].dash });
     }
     return {
       nodes,

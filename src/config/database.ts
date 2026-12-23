@@ -16,9 +16,12 @@ const globalForPrisma = globalThis as typeof globalThis & {
   prisma?: ReturnType<typeof prismaClientSingleton>;
 };
 
-const prisma = globalForPrisma.prisma ?? prismaClientSingleton();
+// Hot reload can retain a client created before the tree connection model existed.
+const cached = globalForPrisma.prisma;
+const prisma = cached?.treeConnection ? cached : prismaClientSingleton();
 
 if (env.NODE_ENV !== "production") {
+  if (cached && cached !== prisma) void cached.$disconnect();
   globalForPrisma.prisma = prisma;
 }
 

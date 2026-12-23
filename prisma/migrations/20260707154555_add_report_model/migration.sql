@@ -33,4 +33,4 @@ CREATE INDEX "Report_entityId_idx" ON "Report"("entityId");
 CREATE INDEX "Report_status_idx" ON "Report"("status");
 
 -- AddForeignKey
-ALTER TABLE "Report" ADD CONSTRAINT "Report_reportedById_fkey" FOREIGN KEY ("reportedById") REFERENCES "user"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "Report" ADD CONSTRAINT "Report_reportedById_fkey" FOREIGN KEY ("reportedById") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;

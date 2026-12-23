@@ -8,11 +8,13 @@ import { initials } from "@/lib/tree/profile-utils";
 export default function TimelineAvatar({
   name,
   url,
+  deceased,
   size = 40,
   className = "",
 }: {
   name: string;
   url: string | null;
+  deceased?: boolean;
   size?: number;
   className?: string;
 }) {
@@ -26,7 +28,7 @@ export default function TimelineAvatar({
     >
       {url && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={url} alt="" loading="lazy" onError={() => setFailed(true)} className="size-full object-cover" />
+        <img src={url} alt="" loading="lazy" onError={() => setFailed(true)} className={`size-full object-cover ${deceased ? "grayscale" : ""}`} />
       ) : (
         initials(name)
       )}

@@ -27,7 +27,8 @@ export type ApiRelationship = {
   sourceNodeId: string; // for PARENT: the parent
   targetNodeId: string; // for PARENT: the child
   type: string; // PARENT | SPOUSE | PARTNER | SIBLING | GUARDIAN | OTHER
-  label?: string | null; // only for OTHER
+  label?: string | null;
+  parentKind?: string | null;
   status?: string | null;
   startDate?: string | null;
   endDate?: string | null;

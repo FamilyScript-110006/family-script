@@ -65,7 +65,7 @@ export default function EventRow({
         </span>
         <span className="flex -space-x-2 sm:justify-end" aria-hidden="true">
           {shown.map((p) => (
-            <TimelineAvatar key={p.id} name={p.name} url={p.avatarUrl} size={36} className="ring-2 ring-[#2a0a18]" />
+            <TimelineAvatar key={p.id} name={p.name} url={p.avatarUrl} deceased={p.deceased} size={36} className="ring-2 ring-[#2a0a18]" />
           ))}
           {event.participants.length > shown.length && (
             <span className="futura-medium inline-grid size-9 place-items-center rounded-full bg-[#5a1b3a] text-[11px] text-soft-ivory ring-2 ring-[#2a0a18]">

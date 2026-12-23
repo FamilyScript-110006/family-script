@@ -5,19 +5,52 @@ import { prisma } from "@/config/database";
 import { handleApiError } from "@/lib/api-error";
 import { errorResponse, successResponse } from "@/lib/api-response";
 import { getSession } from "@/lib/auth/session";
+import { usernamePattern } from "@/lib/username";
+
+const usernameSchema = z.string().trim()
+  .regex(usernamePattern, "Use 3–30 letters, numbers, dots, underscores or hyphens.")
+  .toLowerCase();
+
+async function isUsernameAvailable(username: string, userId: string) {
+  const owner = await prisma.user.findFirst({
+    where: {
+      username: { equals: username, mode: "insensitive" },
+      id: { not: userId },
+    },
+    select: { id: true },
+  });
+  return !owner;
+}
+
+export async function GET(request: Request) {
+  try {
+    const session = await getSession();
+    if (!session) return errorResponse("Unauthorized", 401);
+
+    const candidate = new URL(request.url).searchParams.get("username");
+    if (candidate === null) {
+      const user = await prisma.user.findUniqueOrThrow({
+        where: { id: session.user.id },
+        select: { username: true },
+      });
+      const response = successResponse(user);
+      response.headers.set("Cache-Control", "private, no-store");
+      return response;
+    }
+    const username = usernameSchema.parse(candidate);
+    const available = await isUsernameAvailable(username, session.user.id);
+    const response = successResponse({ available });
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
 
 const profileSchema = z
   .object({
     name: z.string().trim().min(1).max(100).optional(),
-    username: z
-      .string()
-      .trim()
-      .min(3)
-      .max(30)
-      .regex(/^[a-zA-Z0-9._-]+$/, "Use letters, numbers, dots, underscores or hyphens.")
-      .transform((username) => username.toLowerCase())
-      .nullable()
-      .optional(),
+    username: usernameSchema.nullable().optional(),
     bio: z.string().trim().max(500).nullable().optional(),
     locale: z.string().trim().max(35).nullable().optional(),
     timezone: z.string().trim().max(100).nullable().optional(),
@@ -36,15 +69,8 @@ export async function PATCH(request: Request) {
     }
 
     const data = profileSchema.parse(await request.json());
-    if (data.username) {
-      const usernameTaken = await prisma.user.findFirst({
-        where: {
-          username: { equals: data.username, mode: "insensitive" },
-          id: { not: session.user.id },
-        },
-        select: { id: true },
-      });
-      if (usernameTaken) return errorResponse("That username is already in use.", 409);
+    if (data.username && !(await isUsernameAvailable(data.username, session.user.id))) {
+      return errorResponse("That username is already in use.", 409);
     }
 
     try {

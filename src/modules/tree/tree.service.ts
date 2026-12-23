@@ -1,6 +1,7 @@
 // src/modules/tree/tree.service.ts
 
 import slugify from "slugify";
+import { invitationSender, usernamePattern } from "@/lib/username";
 
 import { env } from "@/config/env";
 import { assertEmailDeliveryConfigured, EmailConfigurationError, sendTreeInvitationEmail } from "@/lib/email";
@@ -173,6 +174,32 @@ export class TreeService {
     await this.requireRole(treeId, userId, canEditTree, action);
   }
 
+  async assertCanSuggestProfile(treeId: string, userId: string) {
+    await this.requireRole(
+      treeId,
+      userId,
+      (role) => role === TreeMemberRole.CONTRIBUTOR,
+      "suggest profile changes in this tree",
+    );
+  }
+
+  async assertCanUploadProfileSuggestion(treeId: string, userId: string) {
+    await this.requireRole(
+      treeId,
+      userId,
+      (role) => canEditTree(role) || role === TreeMemberRole.CONTRIBUTOR,
+      "add profile photos to this tree",
+    );
+  }
+
+  async getProfileSuggestionAccess(treeId: string, userId: string) {
+    const { role } = await this.loadTreeWithRole(treeId, userId);
+    return {
+      canSuggest: role === TreeMemberRole.CONTRIBUTOR,
+      canReview: canEditTree(role),
+    };
+  }
+
   /**
    * Access for a person's timeline: the caller must be able to VIEW the tree,
    * which must be a FAMILY tree. `canEdit` uses the same rule as
@@ -339,7 +366,7 @@ export class TreeService {
     const fields = { ...data };
     delete fields.linkedUserId;
  
-    return this.treeRepository.updateNode(nodeId, fields);
+    return this.treeRepository.updateNodeWithHistory(treeId, nodeId, userId, fields);
   }
  
   /**
@@ -408,6 +435,9 @@ export class TreeService {
       throw new RelationshipAlreadyExistsError();
     }
  
+    if (data.type === "SIBLING" || data.type === "PARENT") {
+      return this.treeRepository.createFamilyLink(treeId, userId, data);
+    }
     return this.treeRepository.createRelationship(treeId, userId, data);
   }
  
@@ -443,27 +473,44 @@ export class TreeService {
   async getTreeRelationships(treeId: string, userId: string, nodeId?: string) {
     await this.getTreeById(treeId, userId);
  
-    return this.treeRepository.findRelationshipsByTree(treeId, nodeId);
+    const relationships = await this.treeRepository.findRelationshipsByTree(treeId, nodeId);
+    // Older trees stored a longer description for this spouse status.
+    return relationships.map(link =>
+      link.type === RelationshipType.SPOUSE && link.label === "Marriage ended by death"
+        ? { ...link, label: "Widowed" }
+        : link
+    );
   }
  
-  /**
-   * Updates an existing relationship (status/dates/notes only —
-   * changing source/target/type is treated as delete + recreate).
-   */
-  async updateRelationship(
+    async updateRelationship(
     treeId: string,
     relationshipId: string,
     userId: string,
     data: UpdateRelationshipInput
   ) {
-    await this.requireRole(treeId, userId, canEditTree, "edit relationships in this tree");
+    const tree = await this.requireRole(treeId, userId, canEditTree, "edit relationships in this tree");
     const existing = await this.findRelationshipOrThrow(treeId, relationshipId);
-
+    const { connection, ...metadata } = data;
+    if (connection) {
+      if (!RELATIONSHIP_TYPES_BY_TREE_TYPE[tree.type].includes(connection.type)) {
+        throw new InvalidRelationshipTypeError(connection.type, tree.type);
+      }
+      const pair = new Set([existing.sourceNodeId, existing.targetNodeId]);
+      if (!pair.has(connection.sourceNodeId) || !pair.has(connection.targetNodeId) ||
+          connection.sourceNodeId === connection.targetNodeId) {
+        throw new InvalidTreeOperationError("Keep the same two people when editing a relationship.");
+      }
+      return this.treeRepository.changeConnection(existing, {
+        ...metadata, ...connection,
+        parentKind: connection.parentKind ?? null,
+        label: connection.label ?? null,
+      });
+    }
     if (data.label !== undefined && existing.type !== RelationshipType.OTHER) {
       throw new InvalidTreeOperationError("A label can only be set on an OTHER relationship.");
     }
  
-    return this.treeRepository.updateRelationship(relationshipId, data);
+    return this.treeRepository.updateRelationship(relationshipId, metadata);
   }
  
   /**
@@ -516,7 +563,7 @@ export class TreeService {
  
     await this.getTreeNodeById(treeId, nodeId);
  
-    return this.treeRepository.upsertFamilyProfile(nodeId, data);
+    return this.treeRepository.upsertFamilyProfileWithHistory(treeId, nodeId, userId, data);
   }
 
    // ===== ORGANIZATION PROFILE =====
@@ -633,7 +680,12 @@ export class TreeService {
       throw new InsufficientPermissionsError("invite contributors");
     }
 
-    return tree;
+    const inviter = await this.treeRepository.findUserById(userId);
+    if (!inviter) throw new UserNotFoundError();
+    if (!inviter.username || !usernamePattern.test(inviter.username)) {
+      throw new InvalidInvitationInputError("Choose a unique username before sending invitations.");
+    }
+    return { tree, inviter };
   }
 
   private getInvitationUrl(token: string) {
@@ -682,7 +734,7 @@ export class TreeService {
     invitedById: string,
     data: InviteContributorInput
   ) {
-    const tree = await this.getTreeForInvitation(treeId, invitedById);
+    const { tree, inviter } = await this.getTreeForInvitation(treeId, invitedById);
  
     const emailInput = data.email?.trim().toLowerCase();
     if (Boolean(emailInput) === Boolean(data.invitedUserId)) {
@@ -701,10 +753,6 @@ export class TreeService {
       throw new UserNotFoundError();
     }
 
-    const inviter = await this.treeRepository.findUserById(invitedById);
-    if (!inviter) {
-      throw new UserNotFoundError();
-    }
 
     const email = (invitee?.email ?? emailInput)?.trim().toLowerCase();
 
@@ -712,7 +760,7 @@ export class TreeService {
       throw new InvalidInvitationInputError("The invitation recipient could not be resolved.");
     }
 
-    if (inviter && email === inviter.email.toLowerCase()) {
+    if (email === inviter.email.toLowerCase()) {
       throw new CannotInviteSelfError();
     }
 
@@ -756,7 +804,7 @@ export class TreeService {
     await this.sendContributorInvitationEmail(
       invitation,
       tree.name,
-      inviter.name,
+      invitationSender(inviter),
       invitationUrl,
     );
 
@@ -768,7 +816,7 @@ export class TreeService {
     invitationId: string,
     requestedById: string,
   ) {
-    const tree = await this.getTreeForInvitation(treeId, requestedById);
+    const { tree, inviter } = await this.getTreeForInvitation(treeId, requestedById);
     const invitation = await this.treeRepository.findInvitationById(treeId, invitationId);
 
     if (!invitation) {
@@ -786,17 +834,13 @@ export class TreeService {
       throw new InvitationExpiredError();
     }
 
-    const inviter = await this.treeRepository.findUserById(invitation.invitedById);
-    if (!inviter) {
-      throw new UserNotFoundError();
-    }
 
     assertEmailDeliveryConfigured();
     const invitationUrl = this.getInvitationUrl(invitation.token);
     await this.sendContributorInvitationEmail(
       invitation,
       tree.name,
-      inviter.name,
+      invitationSender(inviter),
       invitationUrl,
     );
 

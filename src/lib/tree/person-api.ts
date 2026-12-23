@@ -2,11 +2,20 @@
  * Client-side calls for "Add person". The modal only talks to this file and to
  * relation-map.ts, never to fetch() directly.
  */
-import { buildRelationshipPayload, type Relation } from "./relation-map";
+import { buildRelationshipPayload, type CreateRelationshipPayload, type Relation, type ParentKind, type SiblingParent } from "./relation-map";
 
 export const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
 
+export const GENDER_OPTIONS = {
+  UNKNOWN: "Unspecified",
+  FEMALE: "Female",
+  MALE: "Male",
+  NON_BINARY: "Non-binary",
+  OTHER: "Other",
+} as const;
+
 export type PersonForm = {
+  gender: keyof typeof GENDER_OPTIONS;
   fullName: string;
   /** Only used when fullName is a single word. */
   lastNameExtra: string;
@@ -25,6 +34,7 @@ export type PersonForm = {
 };
 
 export const emptyForm: PersonForm = {
+  gender: "UNKNOWN",
   fullName: "",
   lastNameExtra: "",
   knownAs: "",
@@ -44,6 +54,8 @@ export const emptyForm: PersonForm = {
 export type ConnectionPlan = {
   relation: Relation;
   subOption: string | null;
+  parentKind?: ParentKind;
+  siblingParents?: SiblingParent[];
   connectedId: string;
   /** Free text for relation "other". */
   label?: string;
@@ -67,7 +79,7 @@ const jan1 = (year: string) => new Date(Date.UTC(+year, 0, 1)).toISOString();
 
 export function validatePerson(form: PersonForm): FormErrors {
   const errors: FormErrors = {};
-  const { firstName, lastName, single } = splitName(form);
+  const { firstName } = splitName(form);
 
   if (!firstName) errors.fullName = "Please enter a first name.";
 
@@ -98,6 +110,14 @@ async function send<T = unknown>(method: "POST" | "PATCH", url: string, body: un
   return (json?.data ?? json) as T;
 }
 
+export type TreeConnection = Omit<CreateRelationshipPayload, "type"> & {
+  type: CreateRelationshipPayload["type"] | "GUARDIAN" | "OTHER";
+};
+
+export function createTreeConnection(treeId: string, link: TreeConnection) {
+  return send("POST", `/api/trees/${encodeURIComponent(treeId)}/relationships`, link);
+}
+
 /**
  * Runs: 1) create node  2) family profile  3) relationship.
  * `progress` is mutated as each step succeeds, so after a throw the caller can
@@ -115,6 +135,7 @@ export async function createPerson(
     const { firstName, lastName } = splitName(form);
     const body: Record<string, unknown> = { firstName, lastName, isLiving: !form.passed };
     if (isSelf) body.isSelf = true;
+    if (form.gender !== "UNKNOWN") body.gender = form.gender;
 
     if (form.knownAs.trim()) body.nickname = form.knownAs.trim();
     if (form.birthPlace.trim()) body.birthPlace = form.birthPlace.trim();
@@ -143,7 +164,7 @@ export async function createPerson(
 
   if (!progress.edgeDone) {
     const payload = connection ? buildRelationshipPayload({ ...connection, newId: nodeId }) : null;
-    if (payload) await send("POST", `/api/trees/${treeId}/relationships`, payload);
+    if (payload) await createTreeConnection(treeId, payload);
     progress.edgeDone = true;
   }
   return progress;

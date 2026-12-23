@@ -82,7 +82,10 @@ model User {
   ownedTrees            Tree[]                    @relation("TreeOwner")
   treeMembers           TreeMember[]
   treeLayoutPreferences TreeLayoutPreference[]
+  treeConnections TreeConnection[]
   linkedNodes           TreeNode[]
+  profileSuggestionsCreated  ProfileSuggestion[] @relation("ProfileSuggestionAuthor")
+  profileSuggestionsReviewed ProfileSuggestion[] @relation("ProfileSuggestionReviewer")
   createdRelationships  Relationship[]            @relation("RelationshipCreator")
   invitesSentAsCreator  Invitation[]              @relation("InvitationSender")
   invitationsReceived   Invitation[]              @relation("InvitationReceiver")
@@ -228,6 +231,17 @@ enum TreeMemberRole {
   VIEWER
 }
 
+enum ProfileSuggestionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ProfileSuggestionSource {
+  SUGGESTION
+  DIRECT_EDIT
+}
+
 // ===== ENUMS — TREE NODE =====
 
 enum Gender {
@@ -326,6 +340,7 @@ model Tree {
   conversations     Conversation[]
   meetings          Meeting[]
   invitations       Invitation[]
+  profileSuggestions ProfileSuggestion[]
 
   // Audit
   createdAt DateTime  @default(now())
@@ -390,7 +405,23 @@ model TreeLayoutPreference {
 // family members, org-chart employees, or tribe members.
 // =====================================================
 
+model TreeConnection {
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invitedTreeId String
+  localId String
+  local TreeNode @relation("ConnectionLocal", fields: [localId], references: [id], onDelete: Cascade)
+  remoteId String
+  remote TreeNode @relation("ConnectionRemote", fields: [remoteId], references: [id], onDelete: Cascade)
+  kind String
+
+  @@id([userId, invitedTreeId])
+  @@map("tree_connections")
+}
+
 model TreeNode {
+  localConnections TreeConnection[] @relation("ConnectionLocal")
+  remoteConnections TreeConnection[] @relation("ConnectionRemote")
   
   id String @id @default(cuid())
 
@@ -443,6 +474,7 @@ model TreeNode {
   familyProfile FamilyProfile?
   organizationProfile OrganizationProfile?
   tribeProfile         TribeProfile?
+  profileSuggestions   ProfileSuggestion[]
 
   @@index([treeId])
   @@index([linkedUserId])
@@ -1115,6 +1147,33 @@ model FamilyProfile {
   updatedAt DateTime @updatedAt
 
   @@map("family_profiles")
+}
+
+model ProfileSuggestion {
+  id String @id @default(cuid())
+
+  treeId String
+  tree   Tree     @relation(fields: [treeId], references: [id], onDelete: Cascade)
+  nodeId String
+  node   TreeNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  field String @db.VarChar(64)
+  value Json
+  previousValue Json?
+  source ProfileSuggestionSource @default(SUGGESTION)
+  status ProfileSuggestionStatus @default(PENDING)
+
+  createdById String
+  createdBy   User @relation("ProfileSuggestionAuthor", fields: [createdById], references: [id], onDelete: Restrict)
+  reviewedById String?
+  reviewedBy   User? @relation("ProfileSuggestionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  reviewedAt DateTime?
+
+  @@index([treeId, nodeId, status])
+  @@index([createdById])
+  @@map("profile_suggestions")
 }
 
 model OrganizationProfile {

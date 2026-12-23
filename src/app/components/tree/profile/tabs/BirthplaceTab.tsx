@@ -5,18 +5,19 @@ const NOT_ADDED = "Not added";
 export default function BirthplaceTab({
   node,
   profile,
+  canEdit,
   onRetryProfile,
   onEdit,
 }: TabContext) {
   const nativePlace = profile?.status === "ready" ? profile.profile?.nativePlace : null;
   const loading = profile?.status === "loading";
-  const canEdit = !!node && profile?.status === "ready";
+  const canEditProfile = canEdit && !!node && profile?.status === "ready";
 
   return (
     <div>
       {node && (
         <div className="mb-5 flex justify-end">
-          <ProfileEditButton label="Edit birthplace" onClick={onEdit} disabled={!canEdit} />
+          {canEdit && <ProfileEditButton label="Edit birthplace" onClick={onEdit} disabled={!canEditProfile} />}
         </div>
       )}
 

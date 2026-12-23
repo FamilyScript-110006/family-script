@@ -2,21 +2,75 @@
 import { Prisma, Tree, TreeNode, Relationship, FamilyProfile, OrganizationProfile, TribeProfile, Invitation, TreeMember } from "@prisma/client";
 
 import { PrismaClient } from "@prisma/client";
-import crypto from "crypto";
-import {
-   InviteContributorInput,
-   UpdateContributorRoleInput,
- } from "./tree.types";
- import {
-   InvitationNotFoundError,
-   InvitationExpiredError,
-   InvitationAlreadyProcessedError,
-   ContributorNotFoundError,
-   ContributorAlreadyExistsError,
- } from "./tree.errors";
- import { TreeMemberRole, InvitationStatus } from "@prisma/client";
+import { TreeMemberRole, InvitationStatus } from "@prisma/client";
+
+import { planSiblingParents, wouldCreateParentCycle } from "@/lib/tree/relationship-rules";
+import { storeProfileSuggestionValue } from "./profile-suggestions";
+import { NodeNotInTreeError, RelationshipCycleError, RelationshipAlreadyExistsError, InvalidTreeOperationError, TreeNodeNotFoundError } from "./tree.errors";
+import type { CreateRelationshipInput } from "./tree.types";
 
 export class TreeRepository {
+  async changeConnection(
+    existing: Relationship,
+    data: Pick<Relationship, "sourceNodeId" | "targetNodeId" | "type" | "label" | "parentKind"> &
+      Partial<Pick<Relationship, "status" | "startDate" | "endDate" | "notes">>,
+  ) {
+    return this.db.$transaction(async tx => {
+      const { treeId, id } = existing;
+      const { sourceNodeId, targetNodeId, type } = data;
+      const others = { treeId, id: { not: id } };
+      const duplicate = await tx.relationship.findFirst({
+        where: { ...others, type, OR: [
+          { sourceNodeId, targetNodeId },
+          { sourceNodeId: targetNodeId, targetNodeId: sourceNodeId },
+        ] },
+        select: { id: true },
+      });
+      if (duplicate) throw new RelationshipAlreadyExistsError();
+      if (type === "PARENT" || type === "SIBLING") {
+        // Exclude the old direction so a parent/child reversal can be validated.
+        const parents = await tx.relationship.findMany({
+          where: { ...others, type: "PARENT" },
+          select: { sourceNodeId: true, targetNodeId: true, type: true, label: true },
+        });
+        if (type === "PARENT" && wouldCreateParentCycle(parents, sourceNodeId, targetNodeId)) {
+          throw new RelationshipCycleError();
+        }
+        if (type === "SIBLING") {
+          try {
+            planSiblingParents(parents, sourceNodeId, targetNodeId, [], data.label ?? undefined);
+          } catch (error) {
+            throw new InvalidTreeOperationError(error instanceof Error ? error.message : "Invalid sibling relationship.");
+          }
+        }
+      }
+      return tx.relationship.update({ where: { id, treeId, updatedAt: existing.updatedAt }, data });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+  async createFamilyLink(treeId: string, createdById: string, input: CreateRelationshipInput) {
+    const { siblingParents = [], ...link } = input;
+    return this.db.$transaction(async tx => {
+      const ids = new Set([link.sourceNodeId, link.targetNodeId, ...siblingParents.map(p => p.id)]);
+      const count = await tx.treeNode.count({where:{treeId, deletedAt:null, id:{in:[...ids]}}});
+      if (count !== ids.size) throw new NodeNotInTreeError();
+      const parents = await tx.relationship.findMany({
+        where:{treeId,type:"PARENT"},
+        select:{sourceNodeId:true,targetNodeId:true,type:true,label:true},
+      });
+      if (link.type === "SIBLING") {
+        const additions = planSiblingParents(parents,link.sourceNodeId,link.targetNodeId,siblingParents,link.label);
+        if (additions.length) {
+          await tx.relationship.createMany({data:additions.map(edge=>({
+            ...edge,treeId,createdById,type:"PARENT" as const,
+          }))});
+        }
+      } else if (wouldCreateParentCycle(parents,link.sourceNodeId,link.targetNodeId)) {
+        throw new RelationshipCycleError();
+      }
+      return tx.relationship.create({data:{...link,treeId,createdById}});
+    }, {isolationLevel: Prisma.TransactionIsolationLevel.Serializable});
+  }
+
     constructor(private readonly db: PrismaClient) {}
   /**
    * Create a new tree
@@ -39,7 +93,7 @@ export class TreeRepository {
   async findUserById(id: string) {
     return this.db.user.findUnique({
       where: { id },
-      select: { id: true, email: true, name: true },
+      select: { id: true, email: true, name: true, username: true },
     });
   }
 
@@ -264,6 +318,42 @@ export class TreeRepository {
       data,
     });
   }
+
+  async updateNodeWithHistory(
+    treeId: string,
+    nodeId: string,
+    userId: string,
+    data: Prisma.TreeNodeUpdateInput,
+  ): Promise<TreeNode> {
+    return this.db.$transaction(async (tx) => {
+      const current = await tx.treeNode.findFirst({ where: { id: nodeId, treeId } });
+      if (!current) throw new TreeNodeNotFoundError();
+
+      for (const field of Object.keys(data)) {
+        const nextValue = data[field as keyof Prisma.TreeNodeUpdateInput];
+        if (nextValue === undefined) continue;
+        const previousValue = current[field as keyof TreeNode];
+        if (JSON.stringify(previousValue) === JSON.stringify(nextValue)) continue;
+
+        await tx.profileSuggestion.create({
+          data: {
+            treeId,
+            nodeId,
+            field,
+            value: storeProfileSuggestionValue(nextValue),
+            previousValue: storeProfileSuggestionValue(previousValue),
+            source: "DIRECT_EDIT",
+            status: "APPROVED",
+            createdById: userId,
+            reviewedById: userId,
+            reviewedAt: new Date(),
+          },
+        });
+      }
+
+      return tx.treeNode.update({ where: { id: nodeId }, data });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
  
   /**
    * Soft delete a node
@@ -413,6 +503,44 @@ export class TreeRepository {
     });
   }
 
+  async upsertFamilyProfileWithHistory(
+    treeId: string,
+    nodeId: string,
+    userId: string,
+    data: Omit<Prisma.FamilyProfileUncheckedCreateInput, "nodeId">,
+  ): Promise<FamilyProfile> {
+    return this.db.$transaction(async (tx) => {
+      const current = await tx.familyProfile.findUnique({ where: { nodeId } });
+      for (const field of Object.keys(data)) {
+        const nextValue = data[field as keyof typeof data];
+        if (nextValue === undefined) continue;
+        const previousValue = current?.[field as keyof FamilyProfile] ?? null;
+        if (JSON.stringify(previousValue) === JSON.stringify(nextValue)) continue;
+
+        await tx.profileSuggestion.create({
+          data: {
+            treeId,
+            nodeId,
+            field: `familyProfile.${field}`,
+            value: storeProfileSuggestionValue(nextValue),
+            previousValue: storeProfileSuggestionValue(previousValue),
+            source: "DIRECT_EDIT",
+            status: "APPROVED",
+            createdById: userId,
+            reviewedById: userId,
+            reviewedAt: new Date(),
+          },
+        });
+      }
+
+      return tx.familyProfile.upsert({
+        where: { nodeId },
+        create: { ...data, nodeId },
+        update: data,
+      });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
   // ===== ORGANIZATION PROFILE =====
  
   async findOrganizationProfileByNodeId(nodeId: string): Promise<OrganizationProfile | null> {
@@ -527,6 +655,8 @@ export class TreeRepository {
         where: {
           id: input.invitationId,
           treeId: input.treeId,
+          // A pending invitation's role may change between lookup and acceptance.
+          role: input.role,
           status: InvitationStatus.PENDING,
           expiresAt: { gt: input.now },
           OR: [

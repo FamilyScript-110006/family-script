@@ -27,11 +27,15 @@ export async function getUserTreeState(
   preferredTreeId?: string | null,
 ): Promise<UserTreeState> {
   const repo = new TreeRepository(prisma);
+  const hasConnection = async (treeId:string) => !!(await prisma.treeConnection.findFirst({
+    where:{userId,local:{treeId,deletedAt:null},remote:{deletedAt:null,tree:{isArchived:false,deletedAt:null,members:{some:{userId}}}}},
+    select:{localId:true}
+  }));
 
   // 1. explicit choice
   if (preferredTreeId) {
     const preferred = await repo.findAccessibleById(preferredTreeId, userId);
-    if (preferred && (preferred.ownerId !== userId || (await repo.countNodes(preferred.id)) >= 2)) {
+    if (preferred && (preferred.ownerId !== userId || (await repo.countNodes(preferred.id)) >= 2 || await hasConnection(preferred.id))) {
       return { status: "ready", treeId: preferred.id };
     }
   }
@@ -39,7 +43,7 @@ export async function getUserTreeState(
   // 2. own tree, if finished
   const owned = (await repo.findByOwner(userId)).find((t) => !t.isArchived) ?? null; // newest first
   const ownedNodes = owned ? await repo.findNodesByTree(owned.id) : []; // oldest first
-  if (owned && ownedNodes.length >= 2) return { status: "ready", treeId: owned.id };
+  if (owned && (ownedNodes.length >= 2 || await hasConnection(owned.id))) return { status: "ready", treeId: owned.id };
 
   // 3. a tree the user was invited to
   const joined = (await repo.findByMember(userId)).find((t) => t.ownerId !== userId) ?? null;

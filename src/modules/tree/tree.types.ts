@@ -105,6 +105,7 @@ export interface CreateRelationshipInput {
   targetNodeId: string;
   type: RelationshipType;
   parentKind?: ParentRelationshipKind;
+  siblingParents?: import("@/lib/tree/relation-map").SiblingParent[];
   status?: RelationshipStatus;
   startDate?: Date;
   endDate?: Date;
@@ -114,14 +115,13 @@ export interface CreateRelationshipInput {
 }
  
 export interface UpdateRelationshipInput {
+  connection?: Pick<CreateRelationshipInput, "type" | "sourceNodeId" | "targetNodeId" | "label" | "parentKind">;
   status?: RelationshipStatus;
-  startDate?: Date;
-  endDate?: Date;
+  startDate?: Date | null;
+  endDate?: Date | null;
   notes?: string;
-  /** Only valid on OTHER relationships. */
   label?: string;
 }
-
 export interface UpdateFamilyProfileInput {
   occupation?: string;
   bloodGroup?: string;

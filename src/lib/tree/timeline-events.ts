@@ -26,6 +26,7 @@ export type TimelineCategory =
 export type TimelineSource = "CUSTOM" | "BIRTH" | "DEATH" | "MARRIAGE" | "PARTNERSHIP";
 
 export interface TimelineParticipantDto {
+  deceased?: boolean;
   id: string;
   name: string;
   avatarUrl: string | null;

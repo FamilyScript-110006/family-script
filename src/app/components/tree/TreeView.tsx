@@ -4,12 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 
 import AutoHideTopBar from "./AutoHideTopBar";
 import AddPersonModal from "./AddPersonModal";
+import { mergeBranches, type NameMatchCandidate, type TreeLink } from "@/lib/tree/merge";
+import { disconnectTree } from "@/app/tree/connections";
 import TreeMinimap, { type MinimapHandle } from "./TreeMinimap";
 import TreeTopBar from "./TreeTopBar";
+import RelationshipKey from "./RelationshipKey";
 import ProfilePanel from "./profile/ProfilePanel";
 import { usePersonProfile, useViewerLabels } from "./profile/usePersonProfile";
 import {
   buildTreeModel,
+  isPersonDeceased,
   visibleIds,
   type DerivedGraphEdge,
   type LayoutConnectorNode,
@@ -35,6 +39,7 @@ async function getJson<T>(url: string): Promise<T> {
 }
 
 const offsetsKey = (treeId: string, userId: string) => `fs-tree-offsets:${treeId}:${userId}`;
+const nameMatchDecisionsKey = (treeId: string) => `fs-tree-name-match-decisions:${treeId}`;
 
 function readLegacyOffsets(treeId: string, userId: string): Record<string, number> | undefined {
   try {
@@ -50,6 +55,30 @@ function readLegacyOffsets(treeId: string, userId: string): Record<string, numbe
   } catch {
     return undefined;
   }
+}
+
+function readNameMatchDecisions(treeId: string): Record<string, boolean> {
+  const raw = window.localStorage.getItem(nameMatchDecisionsKey(treeId));
+  if (!raw) return {};
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error("Saved same-person choices are invalid. Clear this site's saved data and try again.");
+    }
+    throw error;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Saved same-person choices are invalid. Clear this site's saved data and try again.");
+  }
+
+  const decisions: Record<string, boolean> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value === "boolean") decisions[key] = value;
+  }
+  return decisions;
 }
 
 function removeLegacyOffsets(treeId: string, userId: string) {
@@ -98,16 +127,21 @@ async function loadTreeOffsets(treeId: string, userId: string) {
 
 const glass =
   "rounded-full border border-white/10 bg-[#1b0b14]/80 backdrop-blur-md text-soft-ivory futura-medium";
-const UNPLACED_NODE_MIME = "application/x-family-script-unplaced-node";
 
 export default function TreeView({
   treeId,
   userId,
+  isTreeOwner,
   addPersonOnMount = false,
+  links,
+  joined,
 }: {
   treeId: string;
   userId: string;
+  isTreeOwner: boolean;
   addPersonOnMount?: boolean;
+  links: TreeLink[];
+  joined: {id:string;name:string}[];
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<TreeEngine | null>(null);
@@ -115,6 +149,9 @@ export default function TreeView({
   const minimapRef = useRef<MinimapHandle>(null);
 
   const [data, setData] = useState<{
+    base: { nodes: ApiNode[]; rels: ApiRelationship[] };
+    origins: ReturnType<typeof mergeBranches>["origins"];
+    missing: boolean;
     nodes: ApiNode[];
     rels: ApiRelationship[];
     derivedEdges: DerivedGraphEdge[];
@@ -124,24 +161,25 @@ export default function TreeView({
   } | null>(null);
   const [error, setError] = useState("");
   const [layoutError, setLayoutError] = useState("");
+  const [nameMatchDecisions, setNameMatchDecisions] = useState<Record<string, boolean>>({});
+  const [nameMatchPrompt, setNameMatchPrompt] = useState<NameMatchCandidate | null>(null);
   const [filter, setFilter] = useState<TreeFilter>("everyone");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hovered, setHovered] = useState<{ id: string; x: number; y: number } | null>(null);
   /** Profile layout only: full-screen detail view vs. side panel. Not related to tree generations. */
   const [profileExpanded, setProfileExpanded] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [addPersonOpen, setAddPersonOpen] = useState(false);
+  const [addPersonOpen, setAddPersonOpen] = useState(addPersonOnMount);
   const [addPersonConnectedId, setAddPersonConnectedId] = useState<string | null>(null);
-  const [addPersonInitialTab, setAddPersonInitialTab] = useState<"new" | "existing">("new");
-  const [addPersonInitialExistingId, setAddPersonInitialExistingId] = useState<string | null>(null);
   const [unplacedOpen, setUnplacedOpen] = useState(false);
 
   const pendingFocusRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (addPersonOnMount) {
-      setAddPersonOpen(true);
-      window.history.replaceState(null, "", "/tree");
+      const url = new URL(window.location.href);
+      url.searchParams.delete("add");
+      window.history.replaceState(null, "", url);
     }
   }, [addPersonOnMount]);
 
@@ -153,6 +191,13 @@ export default function TreeView({
   }, []);
 
   const load = useCallback(async () => {
+    setNameMatchPrompt(null);
+    let savedNameMatchDecisions: Record<string, boolean> = {};
+    try {
+      savedNameMatchDecisions = readNameMatchDecisions(treeId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not read saved same-person choices.");
+    }
     const [nodes, rels, graph] = await Promise.all([
       getJson<ApiNode[]>(`/api/trees/${treeId}/nodes`),
       getJson<ApiRelationship[]>(`/api/trees/${treeId}/relationships`),
@@ -165,19 +210,51 @@ export default function TreeView({
         `/api/trees/${treeId}/graph`,
       ),
     ]);
-    setData({
+    const branches = await Promise.all(links.map(async link => {
+      const url = "/api/trees/" + encodeURIComponent(link.invitedTreeId);
+      try {
+        const [nodes, rels] = await Promise.all([
+          getJson<ApiNode[]>(url + "/nodes"), getJson<ApiRelationship[]>(url + "/relationships")
+        ]);
+        return { link, nodes, rels };
+      } catch { return null; }
+    }));
+    const merged = mergeBranches(
       nodes,
       rels,
+      branches.filter((branch) => branch !== null),
+      { ...savedNameMatchDecisions, ...nameMatchDecisions },
+    );
+    setData({
+      ...merged,
+      base: {nodes, rels},
+      missing: branches.includes(null),
       derivedEdges: graph.derivedEdges,
       viewerNodeId: graph.viewerNodeId,
       connectorNodes: graph.connectorNodes,
       supportsDerivedRelationships: graph.supportsDerivedRelationships,
     });
-  }, [treeId]);
+    setNameMatchPrompt(merged.nameMatches[0] ?? null);
+  }, [treeId, links, nameMatchDecisions]);
+
+  const answerNameMatch = (samePerson: boolean) => {
+    if (!nameMatchPrompt) return;
+    const decisions = {
+      ...nameMatchDecisions,
+      [nameMatchPrompt.key]: samePerson,
+    };
+    try {
+      window.localStorage.setItem(nameMatchDecisionsKey(treeId), JSON.stringify(decisions));
+    } catch (e) {
+      setError(e instanceof Error ? `Could not remember this choice: ${e.message}` : "Could not remember this choice.");
+    }
+    setNameMatchPrompt(null);
+    setNameMatchDecisions(decisions);
+  };
 
   useEffect(() => {
     let alive = true;
-    load().catch((e: Error) => alive && setError(e.message));
+    void Promise.resolve().then(() => alive ? load() : undefined).catch((e: Error) => alive && setError(e.message));
     return () => {
       alive = false;
     };
@@ -186,6 +263,7 @@ export default function TreeView({
   const { placedNodes, unplacedNodes } = useMemo(() => {
     if (!data) return { placedNodes: [], unplacedNodes: [] };
     const connectedIds = new Set<string>();
+    for (const link of links) connectedIds.add(link.localId);
     for (const relationship of data.rels) {
       connectedIds.add(relationship.sourceNodeId);
       connectedIds.add(relationship.targetNodeId);
@@ -194,7 +272,7 @@ export default function TreeView({
       placedNodes: data.nodes.filter((node) => connectedIds.has(node.id)),
       unplacedNodes: data.nodes.filter((node) => !connectedIds.has(node.id)),
     };
-  }, [data]);
+  }, [data, links]);
 
   const model = useMemo(
     () =>
@@ -210,6 +288,13 @@ export default function TreeView({
         : null,
     [data, placedNodes, userId],
   );
+
+  const viewerLabels = useViewerLabels(treeId, data?.viewerNodeId ?? model?.meId ?? null, data);
+  const latestLabels = useRef(viewerLabels);
+  useEffect(() => {
+    latestLabels.current = viewerLabels;
+    engineRef.current?.setViewerLabels(viewerLabels);
+  }, [viewerLabels]);
 
   // mount / unmount the Pixi canvas
   useEffect(() => {
@@ -234,8 +319,6 @@ export default function TreeView({
             onSelect: handleSelect,
             onAddPerson: (connectedId) => {
               setAddPersonConnectedId(connectedId);
-              setAddPersonInitialTab("new");
-              setAddPersonInitialExistingId(null);
               setAddPersonOpen(true);
             },
             onHover: (id, x, y) => setHovered(id ? { id, x, y } : null),
@@ -262,6 +345,8 @@ export default function TreeView({
         );
         engineRef.current = engine;
         await engine.init();
+        if (cancelled) return;
+        engine.setViewerLabels(latestLabels.current);
         if (pendingFocusRef.current) {
           engine.focusNode(pendingFocusRef.current);
           pendingFocusRef.current = null;
@@ -287,43 +372,28 @@ export default function TreeView({
   const shown = model ? (visibleIds(model, filter)?.size ?? model.people.length) : 0;
   const selected = model?.people.find((p) => p.id === selectedId) ?? null;
   const selectedNode = data?.nodes.find((n) => n.id === selectedId) ?? null;
+  const addBranch = addPersonConnectedId ? data?.origins.get(addPersonConnectedId) : undefined;
+  const addSource = addBranch ?? data?.base;
+  const profileBranch = selectedId ? data?.origins.get(selectedId) : undefined;
+  const profileTreeId = profileBranch?.link.invitedTreeId ?? treeId;
+  const profileSource = profileBranch ?? data?.base;
+  const profileModel = useMemo(() => links.length && profileSource
+    ? buildTreeModel(profileSource.nodes, profileSource.rels, userId) : model,
+    [links, profileSource, userId, model]);
   const defaultConnectedNodeId =
     addPersonConnectedId ??
-    (selectedId && placedNodes.some((node) => node.id === selectedId) ? selectedId : null) ??
-    model?.people.find((person) => person.isMe)?.id ??
-    data?.nodes.find((node) => node.linkedUserId === userId)?.id ??
-    placedNodes[0]?.id ??
+    (selectedId && !profileBranch && placedNodes.some((node) => node.id === selectedId) ? selectedId : null) ??
+    addSource?.nodes.find((node) => node.linkedUserId === userId)?.id ??
+    placedNodes.find(n=>!data?.origins.has(n.id))?.id ??
     null;
 
   const openAddRelative = (nodeId: string) => {
     setAddPersonConnectedId(nodeId);
-    setAddPersonInitialTab("new");
-    setAddPersonInitialExistingId(null);
-    setAddPersonOpen(true);
-  };
-
-  const openConnectExisting = (nodeId: string, connectedId?: string) => {
-    const targetId = connectedId ??
-      (selectedId && placedNodes.some((node) => node.id === selectedId)
-        ? selectedId
-        : model?.people.find((person) => person.isMe)?.id ?? placedNodes[0]?.id);
-    if (!targetId || targetId === nodeId) return;
-    setAddPersonConnectedId(targetId);
-    setAddPersonInitialTab("existing");
-    setAddPersonInitialExistingId(nodeId);
     setAddPersonOpen(true);
   };
 
   // profile data for the open person (cached) and "how are they related to me"
-  const { state: profileState, retry: retryProfile } = usePersonProfile(treeId, selected ? selected.id : null);
-  const viewerLabels = useViewerLabels(
-    treeId,
-    data?.viewerNodeId ?? model?.meId ?? null,
-    data
-      ? `${data.nodes.length}:${data.rels.length}:${data.derivedEdges.length}:${data.viewerNodeId ?? ""}`
-      : "",
-  );
-
+  const { state: profileState, retry: retryProfile } = usePersonProfile(profileTreeId, selected ? selected.id : null);
   const closeProfile = useCallback(() => {
     if (engineRef.current) engineRef.current.clearSelection();
     else handleSelect(null);
@@ -348,19 +418,6 @@ export default function TreeView({
       <div
         ref={hostRef}
         className="absolute inset-0"
-        onDragOver={(event) => {
-          if (event.dataTransfer.types.includes(UNPLACED_NODE_MIME)) {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "link";
-          }
-        }}
-        onDrop={(event) => {
-          const nodeId = event.dataTransfer.getData(UNPLACED_NODE_MIME);
-          if (!nodeId) return;
-          event.preventDefault();
-          const targetId = engineRef.current?.getNodeAtClientPoint(event.clientX, event.clientY);
-          if (targetId) openConnectExisting(nodeId, targetId);
-        }}
       />
       {unplacedNodes.length > 0 && (
         <div className="absolute left-6 top-20 z-[30] w-[min(340px,calc(100vw-3rem))]">
@@ -375,7 +432,7 @@ export default function TreeView({
                 const name = node.displayName?.trim() || [node.firstName, node.lastName].filter(Boolean).join(" ");
                 return node.avatarUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img key={node.id} src={node.avatarUrl} alt="" className="size-8 rounded-full border border-[#1b0a13] object-cover" />
+                  <img key={node.id} src={node.avatarUrl} alt="" className={`size-8 rounded-full border border-[#1b0a13] object-cover ${isPersonDeceased(node) ? "grayscale" : ""}`} />
                 ) : (
                   <span key={node.id} className="grid size-8 place-items-center rounded-full border border-[#1b0a13] bg-[#5a1b3a] text-[10px]">
                     {name.slice(0, 2).toUpperCase()}
@@ -387,9 +444,6 @@ export default function TreeView({
               <span className="block text-[13px] font-semibold">
                 {unplacedNodes.length} unplaced {unplacedNodes.length === 1 ? "person" : "people"}
               </span>
-              <span className="mt-0.5 block text-[11px] text-soft-ivory/55">
-                Drag someone onto a person to connect them
-              </span>
             </span>
             <span aria-hidden className="text-[20px] leading-none">{unplacedOpen ? "⌄" : "→"}</span>
           </button>
@@ -400,12 +454,7 @@ export default function TreeView({
                 return (
                   <div
                     key={node.id}
-                    draggable
-                    onDragStart={(event) => {
-                      event.dataTransfer.setData(UNPLACED_NODE_MIME, node.id);
-                      event.dataTransfer.effectAllowed = "link";
-                    }}
-                    className="cursor-grab rounded-xl border border-white/10 bg-white/[0.03] p-3 active:cursor-grabbing"
+                    className="rounded-xl border border-white/10 bg-white/[0.03] p-3"
                   >
                     <p className="truncate text-[13px] font-medium">
                       {name}
@@ -418,14 +467,6 @@ export default function TreeView({
                         className="rounded-full border border-white/15 px-3 py-1.5 text-[11px] hover:bg-white/10"
                       >
                         Add a relative
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!placedNodes.some((placed) => placed.id !== node.id)}
-                        onClick={() => openConnectExisting(node.id)}
-                        className="rounded-full border border-white/15 px-3 py-1.5 text-[11px] hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        Connect to existing
                       </button>
                     </div>
                   </div>
@@ -463,11 +504,10 @@ export default function TreeView({
 
       <AutoHideTopBar keepOpen={createOpen}>
         <TreeTopBar
+          treeId={treeId}
           onCreateOpenChange={setCreateOpen}
           onAddPerson={() => {
             setAddPersonConnectedId(null);
-            setAddPersonInitialTab("new");
-            setAddPersonInitialExistingId(null);
             setAddPersonOpen(true);
           }}
         />
@@ -478,21 +518,16 @@ export default function TreeView({
         onClose={() => {
           setAddPersonOpen(false);
           setAddPersonConnectedId(null);
-          setAddPersonInitialTab("new");
-          setAddPersonInitialExistingId(null);
         }}
-        treeId={treeId}
-        nodes={data?.nodes ?? []}
-        hasYouNode={data?.nodes.some((node) => node.linkedUserId === userId) ?? false}
+        treeId={addBranch?.link.invitedTreeId ?? treeId}
+        nodes={addSource?.nodes ?? []}
+        relationships={addSource?.rels ?? []}
+        hasYouNode={addSource?.nodes.some((node) => node.linkedUserId === userId) ?? false}
         defaultConnectedId={defaultConnectedNodeId}
-        initialTab={addPersonInitialTab}
-        initialExistingNodeId={addPersonInitialExistingId}
         onCreated={async (nodeId, connected) => {
           pendingFocusRef.current = connected ? nodeId : null;
           setAddPersonOpen(false);
           setAddPersonConnectedId(null);
-          setAddPersonInitialTab("new");
-          setAddPersonInitialExistingId(null);
           setUnplacedOpen(!connected);
           try {
             await load();
@@ -503,8 +538,52 @@ export default function TreeView({
         }}
       />
 
+      {nameMatchPrompt && (
+        <div className="fixed inset-0 z-[2300] grid place-items-center bg-black/65 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tree-name-match-title"
+            className="futura-medium w-full max-w-lg rounded-3xl border border-white/10 bg-[#1b0b14] p-6 text-soft-ivory shadow-2xl"
+          >
+            <p className="text-xs uppercase tracking-[0.16em] text-[#efadc2]">
+              Possible duplicate
+            </p>
+            <h2 id="tree-name-match-title" className="mt-2 text-xl">
+              Are these the same person?
+            </h2>
+            <p className="mt-4 leading-relaxed text-soft-ivory/80">
+              <span className="font-semibold">{nameMatchPrompt.incomingName}</span>
+              {" "}in <span className="font-semibold">{nameMatchPrompt.treeName}</span>
+              {" "}has the same name as{" "}
+              <span className="font-semibold">{nameMatchPrompt.localName}</span>
+              {" "}in your tree.
+            </p>
+            <p className="mt-3 text-sm text-soft-ivory/60">
+              Choosing yes combines their relationships in this view and fills empty profile fields from the other tree. Your existing values take priority, and we will remember your choice for this pair.
+            </p>
+            <div className="mt-6 flex flex-wrap justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => answerNameMatch(false)}
+                className="rounded-full border border-white/20 px-4 py-2.5 text-sm hover:bg-white/10"
+              >
+                No, keep separate
+              </button>
+              <button
+                type="button"
+                onClick={() => answerNameMatch(true)}
+                className="rounded-full bg-[#79153d] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#90204b]"
+              >
+                Yes, same person
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
       {/* filters */}
-      <div className={`absolute left-6 top-6 flex items-center gap-1 p-1.5 ${glass}`}>
+      <div className={`absolute left-6 top-6 flex max-w-[calc(100%-9rem)] items-center gap-1 overflow-x-auto whitespace-nowrap p-1.5 [scrollbar-width:none] md:max-w-[calc(100%-var(--panel-w)-16rem)] ${glass}`}>
         {FILTERS.map((f) => (
           <button
             key={f.id}
@@ -523,26 +602,27 @@ export default function TreeView({
         </span>
       </div>
 
-      {/* legend */}
-      <div
-        // with the panel open there is only room for the legend on wide screens
-        className={`absolute top-6 items-center gap-5 px-5 py-3 text-[13px] ${
-          expanded ? "hidden" : compactPanel ? "hidden 2xl:flex" : "flex"
-        } ${glass}`}
-        style={{ right: "calc(var(--panel-w) + 1.5rem)" }}
-      >
-        <span className="flex items-center gap-2">
-          <span className="block h-px w-9 bg-soft-ivory/80" /> Direct blood connection
-        </span>
-        <span className="flex items-center gap-2">
-          <span className="block w-9 border-t border-dotted border-soft-ivory/80" /> Married or partner
-        </span>
-      </div>
+      {!expanded && <RelationshipKey compact={compactPanel} />}
+      {!!joined.length && !expanded && (
+        <details className="absolute left-6 bottom-20 z-30 max-w-[85vw] rounded-2xl border border-white/15 bg-[#21101b] px-4 py-3 text-sm">
+          <summary className="cursor-pointer">{data?.missing ? "Some trees unavailable" : "Shared trees"} ({joined.length})</summary>
+          {joined.map(tree => {
+            const linked = links.some(link=>link.invitedTreeId===tree.id);
+            return <div key={tree.id} className="mt-3 flex flex-wrap gap-4">
+            <a className="underline" href={"/tree?treeId="+encodeURIComponent(tree.id)}>{tree.name}</a>
+            <a href={"/tree?connect=1&treeId="+encodeURIComponent(tree.id)}>{linked?"Change connection":"Connect tree"}</a>
+            {linked && <button onClick={async () => {
+              try { await disconnectTree(tree.id); }
+              catch { setError("Could not disconnect the tree."); }
+            }}>Disconnect</button>}
+          </div>})}
+        </details>
+      )}
 
       {/* person profile */}
       {selected && model && (
         <ProfilePanel
-          treeId={treeId}
+          treeId={profileTreeId}
           onPhotoChanged={() => {
             load().catch(() => {});
           }}
@@ -553,18 +633,14 @@ export default function TreeView({
           onDeleted={() => { setSelectedId(null); engineRef.current?.clearSelection(); load().catch(() => {}); }}
           person={selected}
           node={selectedNode}
-          model={model}
-          rels={data?.rels ?? []}
+          isLocalTreeOwner={isTreeOwner && !profileBranch}
+          model={profileModel ?? model}
+          rels={profileSource?.rels ?? []}
           supportsDerivedRelationships={data?.supportsDerivedRelationships ?? false}
           relationLabel={relationLabel(model, viewerLabels, selected)}
           profile={profileState}
           onRetryProfile={retryProfile}
           onClose={closeProfile}
-          onAddRelative={() => {
-            setAddPersonConnectedId(selectedId);
-            setAddPersonOpen(true);
-          }}
-          onFocusInTree={() => engineRef.current?.focusNode(selected.id)}
           escapeEnabled={!addPersonOpen}
           expanded={expanded}
           onToggleExpanded={() => setProfileExpanded((v) => !v)}
@@ -598,16 +674,16 @@ export default function TreeView({
         style={{ left: "calc((100% - var(--panel-w)) / 2)" }}
       >
         {[
-          { label: "\u2212", run: () => engineRef.current?.zoomBy(1 / 1.2), narrow: true },
-          { label: "+", run: () => engineRef.current?.zoomBy(1.2), narrow: true },
-          { label: "Fit all", run: () => engineRef.current?.fit() },
-          { label: "Focus on me", run: () => engineRef.current?.focusMe() },
-          { label: "Reset layout", run: () => engineRef.current?.resetLayout() },
+          { label: "\u2212", run: (engine:TreeEngine) => engine.zoomBy(1 / 1.2), narrow: true },
+          { label: "+", run: (engine:TreeEngine) => engine.zoomBy(1.2), narrow: true },
+          { label: "Fit all", run: (engine:TreeEngine) => engine.fit() },
+          { label: "Focus on me", run: (engine:TreeEngine) => engine.focusMe() },
+          { label: "Reset layout", run: (engine:TreeEngine) => engine.resetLayout() },
         ].map((b, i) => (
           <button
             key={b.label}
             type="button"
-            onClick={b.run}
+            onClick={() => { if (engineRef.current) b.run(engineRef.current); }}
             className={`py-3.5 text-[14px] transition-colors hover:bg-white/10 ${
               b.narrow ? "w-12 text-[18px]" : "px-5"
             } ${i > 0 ? "border-l border-white/10" : ""}`}

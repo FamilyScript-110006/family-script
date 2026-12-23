@@ -29,14 +29,14 @@ export default async function CandidateSettingsPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#10070d] px-5 pb-20 pt-10 text-soft-ivory sm:px-8 lg:px-12">
-      <div className="mx-auto max-w-4xl">
+    <main className="min-h-[calc(100dvh-64px)] bg-[#10070d] px-3 py-4 text-soft-ivory sm:px-6 xl:px-8 xl:py-6">
+      <div className="mx-auto max-w-[1600px]">
         <p className="futura-medium text-[12px] uppercase tracking-[0.22em] text-[#d995ad]">
           Account
         </p>
-        <div className="mt-2 flex flex-wrap items-end justify-between gap-4">
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="futura-light text-4xl sm:text-5xl">User settings</h1>
+            <h1 className="futura-light text-3xl sm:text-4xl">User settings</h1>
             <p className="mt-2 text-[14px] text-soft-ivory/55">
               Manage your profile and account preferences.
             </p>
@@ -48,7 +48,7 @@ export default async function CandidateSettingsPage() {
             Back to dashboard
           </Link>
         </div>
-        <div className="mt-8">
+        <div className="mt-4">
           <SettingsForm
             name={user.name}
             email={user.email}

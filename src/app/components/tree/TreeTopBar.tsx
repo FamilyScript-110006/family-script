@@ -2,7 +2,10 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import InviteButton from "./InviteButton";
+
 type Props = {
+  treeId: string;
   /** Reports dropdown open/closed so AutoHideTopBar can keep the bar visible. */
   onCreateOpenChange?: (open: boolean) => void;
   onAddPerson?: () => void;
@@ -19,6 +22,7 @@ const icon = (d: ReactNode) => (
 );
 
 export default function TreeTopBar({
+  treeId,
   onCreateOpenChange,
   onAddPerson,
   onRecordScript,
@@ -97,18 +101,18 @@ export default function TreeTopBar({
   ];
 
   return (
-    <div className="mx-auto flex w-full max-w-[950px] items-center gap-4 rounded-b-3xl bg-[#d9d4d6]/90 px-6 py-3 backdrop-blur-md">
+    <div className="mx-auto flex w-full max-w-[950px] items-center gap-4 max-sm:gap-2 max-sm:justify-center max-sm:px-1 rounded-b-3xl bg-[#d9d4d6]/90 px-6 py-3 backdrop-blur-md">
       {/* search */}
-      <div className="flex h-11 flex-1 items-center gap-3 rounded-full bg-white/95 px-4 text-[#3a0f26]">
+      <div className="flex h-11 min-w-0 flex-1 max-sm:hidden items-center gap-3 rounded-full bg-white/95 px-4 text-[#3a0f26]">
         {icon(<><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>)}
         <input
           type="search"
           aria-label="Search your family"
-          className="h-full w-full bg-transparent text-[15px] outline-none"
+          className="h-full min-w-0 w-full bg-transparent text-[15px] outline-none"
         />
       </div>
 
-      {/* Create + dropdown */}
+      <InviteButton treeId={treeId}/>
       <div ref={wrapRef} className="relative z-10">
         <button
           ref={buttonRef}
@@ -122,7 +126,7 @@ export default function TreeTopBar({
               setMenu(true);
             }
           }}
-          className="futura-medium flex h-11 cursor-pointer items-center gap-2 rounded-full bg-[#4a1230] px-5 text-[15px] text-white"
+          className="futura-medium flex h-11 whitespace-nowrap max-sm:px-2 cursor-pointer items-center gap-2 rounded-full bg-[#4a1230] px-5 text-[15px] text-white"
         >
           + Create
         </button>
@@ -164,7 +168,7 @@ export default function TreeTopBar({
       <button type="button" aria-label="Notifications" className="text-[#4a1230]">
         {icon(<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4" />)}
       </button>
-      <div className="h-10 w-10 rounded-full bg-[#4a1230]" aria-label="Your profile" />
+      <div className="h-10 w-10 max-sm:hidden rounded-full bg-[#4a1230]" aria-label="Your profile" />
     </div>
   );
 }

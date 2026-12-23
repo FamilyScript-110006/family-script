@@ -14,7 +14,7 @@ const MAX_RESULTS = 8;
  *
  * Privacy: results never include an email. An email only matches EXACTLY
  * (case-insensitive), so the box can't be used to browse addresses by prefix.
- * Names match as a substring. Suspended users and the requester are excluded.
+ * Names match as a substring and usernames match exactly. Suspended users and the requester are excluded.
  *
  * FS ID ("FS-2048") is not searched: there is no such column yet. Add it to
  * `where.OR` below once the User model has one.
@@ -31,7 +31,7 @@ export async function searchUsers(
   const q = rawQuery.trim().slice(0, USER_SEARCH_MAX_CHARS);
   if (q.length < USER_SEARCH_MIN_CHARS) return [];
 
-  const looksLikeEmail = q.includes("@");
+  const looksLikeEmail = q.includes("@") && !q.startsWith("@");
 
   const users = await db.user.findMany({
     where: {
@@ -39,7 +39,10 @@ export async function searchUsers(
       status: UserStatus.ACTIVE,
       ...(looksLikeEmail
         ? { email: { equals: q, mode: "insensitive" } }
-        : { name: { contains: q, mode: "insensitive" } }),
+        : { OR: [
+            { name: { contains: q, mode: "insensitive" } },
+            { username: { equals: q.replace(/^@/, ""), mode: "insensitive" } },
+          ] }),
     },
     orderBy: { name: "asc" },
     take: MAX_RESULTS,

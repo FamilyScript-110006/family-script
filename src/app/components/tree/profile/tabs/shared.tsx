@@ -10,6 +10,7 @@ export type TabContext = {
   model: TreeModel;
   rels: ApiRelationship[];
   profile: ProfileState | null;
+  canEdit: boolean;
   onRetryProfile: () => void;
   onEdit: () => void;
   onSaveOverviewField: (field: OverviewField, value: string) => Promise<void>;

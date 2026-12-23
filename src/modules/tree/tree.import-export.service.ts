@@ -40,6 +40,7 @@ interface ImportRelationship {
   targetNodeId: string;
   type: string;
   parentKind?: string | null;
+  label?: string | null;
   status?: string | null;
   startDate?: string | null;
   endDate?: string | null;
@@ -196,6 +197,7 @@ export class TreeImportExportService {
         targetNodeId: relationship.targetNodeId,
         type: relationship.type,
         parentKind: relationship.parentKind,
+        label: relationship.label,
         status: relationship.status,
         startDate: relationship.startDate?.toISOString() ?? null,
         endDate: relationship.endDate?.toISOString() ?? null,
@@ -649,6 +651,7 @@ export class TreeImportExportService {
 
             type: relationship.type as any,
             parentKind: relationship.parentKind as any,
+            label: relationship.label ?? undefined,
             status: relationship.status as any,
             startDate: relationship.startDate
               ? new Date(relationship.startDate)

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { loadDerivedRelationships } from "@/lib/tree/derived-relationships";
 import type { FamilyProfile } from "@/lib/tree/types";
 
 export type ProfileState =
@@ -73,29 +74,33 @@ export function usePersonProfile(treeId: string, nodeId: string | null) {
 /**
  * "How is everyone related to me" labels, from the existing
  * derived-relationships endpoint: one request for the whole tree, repeated
- * only when people or relationships are added or removed (`revision`).
- * Returns null until loaded, and an empty map where labels are unavailable.
+ * when the tree reloads, including edits that leave the link count unchanged.
+ * Returns null while loading or when the request fails. An empty map means no links were found.
  */
 export function useViewerLabels(
   treeId: string,
   meId: string | null,
-  revision: string,
+  revision: object | null,
 ): Map<string, string> | null {
-  const [result, setResult] = useState<{ key: string; labels: Map<string, string> } | null>(null);
-  const key = `${treeId}:${meId}:${revision}`;
+  const [result, setResult] = useState<{ key: string; revision: object | null; labels: Map<string, string> } | null>(null);
+  const key = `${treeId}:${meId}`;
 
   useEffect(() => {
     if (!meId) return;
     let alive = true;
-    fetchData<Array<{ nodeId: string; label: string }>>(
-      `/api/trees/${treeId}/nodes/${meId}/derived-relationships`,
-    )
-      .then((list) => alive && setResult({ key, labels: new Map((list ?? []).map((r) => [r.nodeId, r.label])) }))
-      .catch(() => alive && setResult({ key, labels: new Map() })); // e.g. not a family tree
+    loadDerivedRelationships(treeId, meId)
+      .then((relationships) => {
+        if (!alive) return;
+        const labels = new Map(relationships.map(r => [r.nodeId, r.label]));
+        setResult({ key, revision, labels });
+      })
+      .catch(() => {
+        if (alive) setResult(null);
+      });
     return () => {
       alive = false;
     };
-  }, [treeId, meId, key]);
+  }, [treeId, meId, key, revision]);
 
-  return result && result.key === key ? result.labels : null;
+  return result && result.key === key && result.revision === revision ? result.labels : null;
 }
