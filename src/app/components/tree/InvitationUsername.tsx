@@ -190,7 +190,7 @@ export default function InvitationUsername({
       <button
         type="submit"
         disabled={blocked}
-        className="rounded-full bg-[#75153c] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"
+        className={`rounded-full bg-[#75153c] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50 ${light ? "max-sm:w-full" : ""}`}
       >
         {saving ? "Saving…" : "Save username and continue"}
       </button>
