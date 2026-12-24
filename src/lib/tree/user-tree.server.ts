@@ -51,7 +51,6 @@ export async function getUserTreeState(
 
   if (!owned) return { status: "new" };
 
-  const ownedNodes = await repo.findNodesByTree(owned.id); // oldest first; incomplete trees have fewer than two
   const me = ownedNodes.find((n) => n.linkedUserId === userId) ?? ownedNodes[0] ?? null;
   return { status: "incomplete", treeId: owned.id, meNodeId: me?.id ?? null };
 }
