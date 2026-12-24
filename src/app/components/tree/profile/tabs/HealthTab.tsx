@@ -9,7 +9,7 @@ export default function HealthTab({ node, profile, canEdit, onRetryProfile, onEd
 
   return (
     <div>
-      {node && (
+      {node && !readOnly && (
         <div className="mb-5 flex justify-end">
           {canEdit && <ProfileEditButton label="Edit health" onClick={onEdit} disabled={!canEditProfile} />}
         </div>

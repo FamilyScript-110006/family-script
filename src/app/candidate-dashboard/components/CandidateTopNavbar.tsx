@@ -19,6 +19,7 @@ import {
   FiSearch,
   FiX,
 } from "react-icons/fi";
+import InvitationInboxButton from "./InvitationInboxButton";
 
 const FALLBACK_PROFILE_IMAGE =
   "https://picsum.photos/seed/family-script-profile/96/96";

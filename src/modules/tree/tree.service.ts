@@ -23,7 +23,14 @@ import {
 } from "./tree.errors";
 import { UpdateFamilyProfileInput } from "./tree.types";
 import { InvalidTreeTypeForProfileError, InvalidTreeOperationError } from "./tree.errors";
-import { TreeType, RelationshipType } from "@prisma/client";
+import {
+  InvitationKind,
+  RelationshipStatus,
+  RelationshipType,
+  SharedTreeAccessLevel,
+  SharedTreeAudience,
+  TreeType,
+} from "@prisma/client";
 import { UpdateOrganizationProfileInput, UpdateTribeProfileInput } from "./tree.types";
 
 import crypto from "crypto";
@@ -43,8 +50,18 @@ import {
   UserNotFoundError,
   ContributorNotFoundError,
   ContributorAlreadyExistsError,
+  NodeAlreadyLinkedError,
+  TreeAccessDeniedError,
 } from "./tree.errors";
-import { Invitation, Tree, TreeMemberRole, InvitationStatus } from "@prisma/client";
+import {
+  Invitation,
+  Relationship,
+  SharedNodeMatchDecision,
+  Tree,
+  TreeMemberRole,
+  InvitationStatus,
+  TreeNode,
+} from "@prisma/client";
 import {
   canDeleteTree,
   canEditTree,
@@ -69,8 +86,62 @@ import {
   deriveRelationships,
   DerivedRelationship,
 } from "./relationship-deriver";
+import { buildRelationshipPayload } from "@/lib/tree/relation-map";
+import { filterByGenerationDepth } from "@/lib/tree/shared-generations";
+import {
+  acceptNodeLinkInvitationSchema,
+  inviteNodeLinkSchema,
+} from "./tree.validator";
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
 
+function getEmailDeliveryDiagnostics(error: unknown) {
+  const errorRecord = isRecord(error) ? error : null;
+  const response = isRecord(errorRecord?.response) ? errorRecord.response : null;
+  const data = isRecord(response?.data) ? response.data : null;
+  const providerError = isRecord(data?.error) ? data.error : null;
+  const nestedErrors = providerError?.errors;
+  const firstProviderError =
+    Array.isArray(nestedErrors) && isRecord(nestedErrors[0]) ? nestedErrors[0] : null;
+
+  return {
+    errorType: error instanceof Error ? error.name : "UnknownError",
+    ...(typeof errorRecord?.code === "string" ? { code: errorRecord.code } : {}),
+    ...(typeof response?.status === "number" ? { status: response.status } : {}),
+    ...(typeof data?.error === "string" ? { providerCode: data.error } : {}),
+    ...(typeof providerError?.status === "string"
+      ? { providerStatus: providerError.status }
+      : {}),
+    ...(typeof firstProviderError?.reason === "string"
+      ? { providerReason: firstProviderError.reason }
+      : {}),
+  };
+}
+
+function normalizedNodeNames(node: Pick<TreeNode, "displayName" | "firstName" | "middleName" | "lastName">) {
+  const normalize = (value: string) =>
+    value.normalize("NFKC").trim().toLocaleLowerCase().replace(/\s+/g, " ");
+  return new Set(
+    [
+      node.displayName,
+      [node.firstName, node.middleName, node.lastName].filter(Boolean).join(" "),
+      [node.firstName, node.lastName].filter(Boolean).join(" "),
+    ]
+      .filter((name): name is string => Boolean(name?.trim()))
+      .map(normalize),
+  );
+}
+
+function nodeNamesMatch(a: TreeNode, b: TreeNode) {
+  const namesA = normalizedNodeNames(a);
+  return [...normalizedNodeNames(b)].some((name) => namesA.has(name));
+}
+
+function birthDateKey(node: Pick<TreeNode, "birthDate">) {
+  return node.birthDate?.toISOString().slice(0, 10) ?? null;
+}
 
 export class TreeService {
   constructor(private readonly treeRepository: TreeRepository) {}
@@ -106,8 +177,9 @@ export class TreeService {
   /**
    * Loads a tree together with the caller's role in it.
    *
-   * Owners are resolved from tree.ownerId, everyone else needs a TreeMember
-   * row. Anyone without access (and soft-deleted trees) gets
+   * Owners are resolved from tree.ownerId, while other access comes from a
+   * membership or an active full-tree share. Limited shares are only returned
+   * through the generation-filtered graph overlay. Anyone without access gets
    * TreeNotFoundError, so tree ids cannot be probed.
    */
   private async loadTreeWithRole(treeId: string, userId: string) {
@@ -127,8 +199,8 @@ export class TreeService {
   }
 
   /**
-   * Loads a tree the caller is allowed to VIEW. Every read path goes through
-   * here, so this is the single place that decides who can see a tree.
+   * Loads a tree the caller is allowed to VIEW. Full shared access is resolved
+   * here; limited shares are confined to the filtered overlay endpoints.
    */
   async getTreeById(treeId: string, userId: string) {
     const { tree } = await this.loadTreeWithRole(treeId, userId);
@@ -233,6 +305,16 @@ export class TreeService {
    */
   async getUserTrees(ownerId: string) {
     return this.treeRepository.findByOwner(ownerId);
+  }
+
+  async getAccessibleTrees(userId: string) {
+    const trees = await this.treeRepository.findAccessibleTrees(userId);
+    return trees.map((tree) => ({
+      id: tree.id,
+      name: tree.name,
+      type: tree.type,
+      isOwned: tree.ownerId === userId,
+    }));
   }
 
   /**
@@ -346,8 +428,9 @@ export class TreeService {
    */
   async getTreeNodes(treeId: string, userId: string) {
     await this.getTreeById(treeId, userId);
- 
-    return this.treeRepository.findNodesByTree(treeId);
+    const nodes = await this.treeRepository.findNodesByTree(treeId);
+    const overlay = await this.getSharedNodeLinkOverlay(treeId, userId, nodes);
+    return this.mergeSharedRootNodes(nodes, overlay.linkedRootIds, overlay.nodes);
   }
  
   /**
@@ -647,7 +730,32 @@ export class TreeService {
     }
  
     const member = await this.treeRepository.findTreeMember(tree.id, userId);
-    return member?.role ?? null;
+    if (
+      member &&
+      (member.role === TreeMemberRole.OWNER ||
+        member.role === TreeMemberRole.ADMIN ||
+        member.role === TreeMemberRole.EDITOR)
+    ) {
+      return member.role;
+    }
+    const [sharedLevels, nodeLinkHostRoles] = await Promise.all([
+      this.treeRepository.findSharedAccessLevels(tree.id, userId),
+      this.treeRepository.findNodeLinkHostAccessRoles(tree.id, userId),
+    ]);
+    if (
+      sharedLevels.includes(SharedTreeAccessLevel.EDITOR) ||
+      nodeLinkHostRoles.includes(TreeMemberRole.EDITOR)
+    ) {
+      return TreeMemberRole.EDITOR;
+    }
+    if (member) return member.role;
+    if (
+      sharedLevels.includes(SharedTreeAccessLevel.VIEWER_FULL) ||
+      nodeLinkHostRoles.includes(TreeMemberRole.VIEWER)
+    ) {
+      return TreeMemberRole.VIEWER;
+    }
+    return null;
   }
  
   /**
@@ -705,7 +813,7 @@ export class TreeService {
     invitation: Invitation,
     treeName: string,
     inviterName: string,
-    invitationUrl: string,
+    invitationUrl?: string,
   ) {
     if (!invitation.email) {
       throw new InvalidInvitationInputError("The invitation has no recipient email address.");
@@ -717,15 +825,21 @@ export class TreeService {
         inviterName,
         treeName,
         role: invitation.role,
-        invitationUrl,
+        kind: invitation.kind,
+        invitationUrl: invitationUrl ?? this.getInvitationUrl(invitation.token),
         expiresAt: invitation.expiresAt,
       });
     } catch (error) {
       console.error("[tree.invitation] Email delivery failed.", {
         invitationId: invitation.id,
-        errorType: error instanceof Error ? error.name : "UnknownError",
+        ...getEmailDeliveryDiagnostics(error),
       });
-      throw new InvitationEmailDeliveryError(invitation.id);
+      throw new InvitationEmailDeliveryError(
+        invitation.id,
+        invitation.kind === InvitationKind.NODE_LINK
+          ? "The profile link request is saved in the invitee's dashboard, but its email notification could not be delivered."
+          : undefined,
+      );
     }
   }
 
@@ -811,6 +925,120 @@ export class TreeService {
     return invitation;
   }
 
+  async inviteNodeLink(
+    treeId: string,
+    invitedById: string,
+    data: ReturnType<typeof inviteNodeLinkSchema.parse>,
+  ) {
+    const tree = await this.getTreeForInvitation(treeId, invitedById);
+    if (tree.type !== TreeType.FAMILY) {
+      throw new InvalidInvitationInputError("People can only be linked in a family tree.");
+    }
+    if (tree.isArchived) {
+      throw new InvalidInvitationInputError("People cannot be linked in an archived tree.");
+    }
+
+    const anchor = await this.treeRepository.findNodeById(treeId, data.connectedNodeId);
+    if (!anchor) throw new TreeNodeNotFoundError();
+
+    const emailInput = data.email?.trim().toLowerCase();
+    const invitee = data.invitedUserId
+      ? await this.treeRepository.findUserById(data.invitedUserId)
+      : emailInput
+        ? await this.treeRepository.findUserByEmail(emailInput)
+        : null;
+
+    if (!invitee) throw new UserNotFoundError();
+    if (invitee.id === invitedById) throw new CannotInviteSelfError();
+
+    const inviter = await this.treeRepository.findUserById(invitedById);
+    if (!inviter) throw new UserNotFoundError();
+
+    if (await this.treeRepository.findNodeByLinkedUser(treeId, invitee.id)) {
+      throw new NodeAlreadyLinkedError();
+    }
+
+    const sourceTree = await this.treeRepository.findOwnedFamilyTree(invitee.id);
+    const sourceNode = sourceTree
+      ? await this.treeRepository.findNodeByLinkedUser(sourceTree.id, invitee.id)
+      : null;
+    if (!sourceTree || !sourceNode) {
+      throw new InvalidInvitationInputError(
+        "The invited person needs a family tree with their profile node before you can link them.",
+      );
+    }
+
+    const now = new Date();
+    const pendingInvitation = await this.treeRepository.findPendingNodeLinkInvitation(
+      treeId,
+      invitee.id,
+    );
+    if (pendingInvitation) {
+      throw new InvitationAlreadyPendingError(pendingInvitation.id);
+    }
+
+    const relationship = buildRelationshipPayload({
+      relation: data.relation,
+      subOption: data.subOption,
+      connectedId: data.connectedNodeId,
+      newId: "linked-person",
+    });
+    if (!relationship) {
+      throw new InvalidInvitationInputError("Choose a valid relationship.");
+    }
+
+    const token = crypto.randomUUID();
+    const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const email = invitee.email.trim().toLowerCase();
+    const invitation = await this.treeRepository.createInvitation(treeId, invitedById, {
+      email,
+      invitedUserId: invitee.id,
+      role: data.role === "EDITOR" ? TreeMemberRole.EDITOR : TreeMemberRole.VIEWER,
+      token,
+      expiresAt,
+      kind: InvitationKind.NODE_LINK,
+      connectedNodeId: data.connectedNodeId,
+      connectionRelation: data.relation,
+      connectionSubOption: data.subOption,
+      sourceTreeId: sourceTree.id,
+      sourceNodeId: sourceNode.id,
+    });
+
+    await this.sendContributorInvitationEmail(
+      invitation,
+      tree.name,
+      inviter.name,
+    );
+
+    return invitation;
+  }
+
+  async getPendingInvitationsForUser(userId: string, email: string) {
+    const invitations = await this.treeRepository.findPendingInvitationsForUser(
+      userId,
+      email,
+      new Date(),
+    );
+
+    return invitations.map((invitation) => ({
+      id: invitation.id,
+      token: invitation.token,
+      kind: invitation.kind,
+      treeName: invitation.tree.name,
+      invitedByName: invitation.invitedBy.name ?? "FamilyScript member",
+      connectedNodeName: invitation.connectedNode
+        ? invitation.connectedNode.displayName ??
+          [invitation.connectedNode.firstName, invitation.connectedNode.lastName]
+            .filter(Boolean)
+            .join(" ")
+        : null,
+      connectionRelation: invitation.connectionRelation,
+      connectionSubOption: invitation.connectionSubOption,
+      createdAt: invitation.createdAt,
+      expiresAt: invitation.expiresAt,
+    }));
+  }
+
   async resendContributorInvitation(
     treeId: string,
     invitationId: string,
@@ -820,6 +1048,9 @@ export class TreeService {
     const invitation = await this.treeRepository.findInvitationById(treeId, invitationId);
 
     if (!invitation) {
+      throw new InvitationNotFoundError();
+    }
+    if (invitation.kind !== InvitationKind.TREE_MEMBER) {
       throw new InvitationNotFoundError();
     }
     if (invitation.status !== InvitationStatus.PENDING) {
@@ -846,12 +1077,47 @@ export class TreeService {
 
     return invitation;
   }
+
+  async resendNodeLinkInvitation(
+    treeId: string,
+    invitationId: string,
+    requestedById: string,
+  ) {
+    const tree = await this.getTreeForInvitation(treeId, requestedById);
+    const invitation = await this.treeRepository.findInvitationById(treeId, invitationId);
+    if (!invitation || invitation.kind !== InvitationKind.NODE_LINK) {
+      throw new InvitationNotFoundError();
+    }
+    if (invitation.status !== InvitationStatus.PENDING) {
+      throw new InvitationAlreadyProcessedError(invitation.status);
+    }
+
+    const now = new Date();
+    if (invitation.expiresAt <= now) {
+      await this.treeRepository.updateInvitationStatus(invitation.id, {
+        status: InvitationStatus.EXPIRED,
+      });
+      throw new InvitationExpiredError();
+    }
+
+    const inviter = await this.treeRepository.findUserById(invitation.invitedById);
+    if (!inviter) throw new UserNotFoundError();
+
+    assertEmailDeliveryConfigured();
+    await this.sendContributorInvitationEmail(
+      invitation,
+      tree.name,
+      inviter.name,
+      this.getInvitationUrl(invitation.token),
+    );
+    return invitation;
+  }
  
   /**
    * Accepts an invitation, turning it into a TreeMember for the
    * accepting user.
    */
-  async acceptInvitation(token: string, userId: string) {
+  async acceptInvitation(token: string, userId: string, consent?: unknown) {
     const invitation = await this.treeRepository.findInvitationByToken(token);
  
     if (!invitation) {
@@ -882,6 +1148,10 @@ export class TreeService {
         status: InvitationStatus.EXPIRED,
       });
       throw new InvitationExpiredError();
+    }
+
+    if (invitation.kind === InvitationKind.NODE_LINK) {
+      return this.acceptNodeLinkInvitation(invitation, user, consent);
     }
  
     const existingMember = await this.treeRepository.findTreeMember(
@@ -920,6 +1190,391 @@ export class TreeService {
     }
  
     return member;
+  }
+
+  private assertInvitationRecipient(
+    invitation: { invitedUserId: string | null; email: string | null },
+    userId: string,
+    email: string,
+  ) {
+    if (
+      (invitation.invitedUserId && invitation.invitedUserId !== userId) ||
+      (!invitation.invitedUserId &&
+        (!invitation.email || invitation.email.trim().toLowerCase() !== email.trim().toLowerCase()))
+    ) {
+      throw new InvitationRecipientMismatchError();
+    }
+  }
+
+  private async acceptNodeLinkInvitation(
+    invitation: Invitation,
+    user: { id: string; email: string; name: string },
+    consentInput: unknown,
+  ) {
+    const consent = acceptNodeLinkInvitationSchema.parse(consentInput);
+    const profileNameParts = user.name.trim().split(/\s+/);
+    const profileName = profileNameParts.join(" ");
+    if (
+      profileName.length === 0 ||
+      profileName.length > 255 ||
+      profileNameParts[0].length > 100 ||
+      profileNameParts.slice(1).join(" ").length > 100
+    ) {
+      throw new InvalidInvitationInputError(
+        "Shorten your profile name before approving this link request.",
+      );
+    }
+    if (
+      !invitation.connectedNodeId ||
+      !invitation.connectionRelation ||
+      !invitation.sourceTreeId ||
+      !invitation.sourceNodeId
+    ) {
+      throw new InvalidInvitationInputError("This profile link request is incomplete.");
+    }
+
+    const [hostTree, sourceTree] = await Promise.all([
+      this.treeRepository.findById(invitation.treeId),
+      this.treeRepository.findById(invitation.sourceTreeId),
+    ]);
+    if (
+      !hostTree ||
+      hostTree.deletedAt ||
+      hostTree.isArchived ||
+      hostTree.type !== TreeType.FAMILY
+    ) {
+      throw new TreeNotFoundError();
+    }
+    if (
+      !sourceTree ||
+      sourceTree.ownerId !== user.id ||
+      sourceTree.deletedAt ||
+      sourceTree.isArchived ||
+      sourceTree.type !== TreeType.FAMILY
+    ) {
+      throw new InvalidInvitationInputError("Your family tree is not available to share.");
+    }
+
+    if (
+      !["parent", "partner", "sibling"].includes(invitation.connectionRelation) ||
+      (invitation.connectionRelation === "parent" &&
+        !["parent", "child"].includes(invitation.connectionSubOption ?? "")) ||
+      (invitation.connectionRelation === "partner" &&
+        !["married", "partnered", "former"].includes(invitation.connectionSubOption ?? "")) ||
+      (invitation.connectionRelation === "sibling" &&
+        invitation.connectionSubOption !== null)
+    ) {
+      throw new InvalidInvitationInputError("This profile link request has an invalid relationship.");
+    }
+
+    const relationship = buildRelationshipPayload({
+      relation: invitation.connectionRelation as "parent" | "partner" | "sibling",
+      subOption: invitation.connectionSubOption,
+      connectedId: invitation.connectedNodeId,
+      newId: "linked-person",
+    });
+    if (!relationship) {
+      throw new InvalidInvitationInputError("This profile link request has an invalid relationship.");
+    }
+
+    const audience = await this.treeRepository.findInvitationAudience(hostTree.id);
+    if (!audience) throw new TreeNotFoundError();
+
+    const eligibleRecipientIds = new Set([
+      audience.ownerId,
+      ...audience.members.map((member) => member.id),
+    ]);
+    eligibleRecipientIds.delete(user.id);
+
+    let recipientIds: string[];
+    switch (consent.audience) {
+      case "REQUESTER":
+        recipientIds = [invitation.invitedById];
+        break;
+      case "SELECTED":
+        recipientIds = [...new Set(consent.recipientIds)];
+        break;
+      case "CURRENT_MEMBERS":
+        recipientIds = [...eligibleRecipientIds];
+        break;
+    }
+
+    if (
+      recipientIds.length === 0 ||
+      recipientIds.some((recipientId) => !eligibleRecipientIds.has(recipientId))
+    ) {
+      throw new InvalidInvitationInputError(
+        "Choose recipients who currently belong to the inviting tree.",
+      );
+    }
+
+    const accepted = await this.treeRepository.acceptNodeLinkInvitationTransaction({
+      invitationId: invitation.id,
+      hostTreeId: hostTree.id,
+      connectedNodeId: invitation.connectedNodeId,
+      sourceTreeId: sourceTree.id,
+      sourceNodeId: invitation.sourceNodeId,
+      inviterId: invitation.invitedById,
+      userId: user.id,
+      email: user.email,
+      profileName,
+      relationship: {
+        sourceNodeId: relationship.sourceNodeId,
+        targetNodeId: relationship.targetNodeId,
+        type: relationship.type as RelationshipType,
+        ...(relationship.status === "ENDED" ? { status: RelationshipStatus.ENDED } : {}),
+      },
+      accessLevel: consent.accessLevel as SharedTreeAccessLevel,
+      maxGenerationDepth:
+        consent.accessLevel === "VIEWER_LIMITED" ? consent.maxGenerationDepth! : null,
+      audience: consent.audience as SharedTreeAudience,
+      recipientIds,
+      now: new Date(),
+    });
+
+    if (!accepted) {
+      const current = await this.treeRepository.findInvitationByToken(invitation.token);
+      if (!current) throw new InvitationNotFoundError();
+      if (current.status !== InvitationStatus.PENDING) {
+        throw new InvitationAlreadyProcessedError(current.status);
+      }
+      if (current.expiresAt <= new Date()) throw new InvitationExpiredError();
+      throw new InvitationRecipientMismatchError();
+    }
+
+    return { treeId: hostTree.id, linkedNodeId: accepted.linkedNodeId };
+  }
+
+  async getInvitationDetails(token: string, userId: string) {
+    const invitation = await this.treeRepository.findInvitationDetailsByToken(token);
+    if (!invitation) throw new InvitationNotFoundError();
+
+    const user = await this.treeRepository.findUserById(userId);
+    if (!user) throw new UserNotFoundError();
+
+    this.assertInvitationRecipient(invitation, user.id, user.email);
+    if (invitation.status !== InvitationStatus.PENDING) {
+      throw new InvitationAlreadyProcessedError(invitation.status);
+    }
+    if (invitation.expiresAt <= new Date()) {
+      await this.treeRepository.updateInvitationStatus(invitation.id, {
+        status: InvitationStatus.EXPIRED,
+      });
+      throw new InvitationExpiredError();
+    }
+
+    const audience = await this.treeRepository.findInvitationAudience(invitation.treeId);
+
+    return {
+      id: invitation.id,
+      kind: invitation.kind,
+      treeId: invitation.tree.id,
+      treeName: invitation.tree.name,
+      invitedByName: invitation.invitedBy.name,
+      connectedNodeName: invitation.connectedNode
+        ? invitation.connectedNode.displayName ??
+          [invitation.connectedNode.firstName, invitation.connectedNode.lastName]
+            .filter(Boolean)
+            .join(" ")
+        : null,
+      connectionRelation: invitation.connectionRelation,
+      connectionSubOption: invitation.connectionSubOption,
+      profileName: user.name,
+      grantedRole: invitation.role,
+      members: audience
+        ? [
+            {
+              id: audience.ownerId,
+              name:
+                audience.members.find((member) => member.id === audience.ownerId)?.name ??
+                "Tree owner",
+            },
+            ...audience.members
+              .filter(
+                (member) => member.id !== audience.ownerId && member.id !== userId,
+              )
+              .map(({ id, name }) => ({ id, name })),
+          ].filter((member) => member.id !== userId)
+        : [],
+      expiresAt: invitation.expiresAt,
+    };
+  }
+
+  async reviewSharedNodeMatch(
+    treeId: string,
+    userId: string,
+    input: { invitationId: string; sourceNodeId: string; targetNodeId: string | null },
+  ) {
+    const { role } = await this.loadTreeWithRole(treeId, userId);
+    if (!canEditTree(role)) {
+      throw new InsufficientPermissionsError("review shared relative matches");
+    }
+
+    const invitation = await this.treeRepository.findNodeLinkInvitationForMatch(
+      treeId,
+      userId,
+      input.invitationId,
+    );
+    if (!invitation?.sourceTreeId) throw new InvitationNotFoundError();
+
+    const sourceNode = await this.treeRepository.findNodeById(
+      invitation.sourceTreeId,
+      input.sourceNodeId,
+    );
+    if (!sourceNode || sourceNode.id === invitation.sourceNodeId) {
+      throw new InvalidInvitationInputError("Choose a shared relative, not the linked person.");
+    }
+
+    if (input.targetNodeId) {
+      const targetNode = await this.treeRepository.findNodeById(treeId, input.targetNodeId);
+      if (
+        !targetNode ||
+        targetNode.linkedUserId ||
+        sourceNode.linkedUserId ||
+        !nodeNamesMatch(sourceNode, targetNode) ||
+        (birthDateKey(sourceNode) &&
+          birthDateKey(targetNode) &&
+          birthDateKey(sourceNode) !== birthDateKey(targetNode))
+      ) {
+        throw new InvalidInvitationInputError(
+          "Only same-name relatives with matching or missing birthdates can be merged.",
+        );
+      }
+    }
+
+    return this.treeRepository.upsertSharedNodeMatch({
+      invitationId: invitation.id,
+      sourceNodeId: sourceNode.id,
+      targetNodeId: input.targetNodeId,
+      decision: input.targetNodeId
+        ? SharedNodeMatchDecision.MERGED
+        : SharedNodeMatchDecision.KEPT_SEPARATE,
+      reviewedById: userId,
+    });
+  }
+
+  async declineInvitation(token: string, userId: string) {
+    const invitation = await this.treeRepository.findInvitationByToken(token);
+    if (!invitation) throw new InvitationNotFoundError();
+
+    const user = await this.treeRepository.findUserById(userId);
+    if (!user) throw new UserNotFoundError();
+    this.assertInvitationRecipient(invitation, user.id, user.email);
+
+    if (invitation.status !== InvitationStatus.PENDING) {
+      throw new InvitationAlreadyProcessedError(invitation.status);
+    }
+    if (invitation.expiresAt <= new Date()) {
+      await this.treeRepository.updateInvitationStatus(invitation.id, {
+        status: InvitationStatus.EXPIRED,
+      });
+      throw new InvitationExpiredError();
+    }
+
+    return this.treeRepository.updateInvitationStatus(invitation.id, {
+      status: InvitationStatus.REJECTED,
+    });
+  }
+
+  async revokeNodeLink(
+    sourceTreeId: string,
+    invitationId: string,
+    requestedById: string,
+  ) {
+    const sourceTree = await this.treeRepository.findById(sourceTreeId);
+    if (
+      !sourceTree ||
+      sourceTree.ownerId !== requestedById ||
+      sourceTree.type !== TreeType.FAMILY
+    ) {
+      throw new TreeAccessDeniedError();
+    }
+
+    const invitation = await this.treeRepository.findNodeLinkInvitationForRevoke(
+      invitationId,
+      sourceTreeId,
+    );
+    if (!invitation) throw new InvitationNotFoundError();
+
+    return this.treeRepository.revokeNodeLinkInvitation(invitation.id, new Date());
+  }
+
+  async revokeNodeLinkHostAccess(
+    treeId: string,
+    invitationId: string,
+    requestedById: string,
+  ) {
+    await this.requireRole(
+      treeId,
+      requestedById,
+      canManageMembers,
+      "revoke access to this tree",
+    );
+    const invitation = await this.treeRepository.findNodeLinkInvitationForHostRevoke(
+      invitationId,
+      treeId,
+    );
+    if (!invitation) throw new InvitationNotFoundError();
+
+    return this.treeRepository.revokeNodeLinkHostAccess(invitation.id, new Date());
+  }
+
+  async getNodeLinkShares(sourceTreeId: string, requestedById: string) {
+    const { tree, role } = await this.loadTreeWithRole(sourceTreeId, requestedById);
+    const canManage = tree.ownerId === requestedById && tree.type === TreeType.FAMILY;
+    const canManageHostAccess = canManageMembers(role);
+    const [invitations, hostInvitations, pendingInvitations] = await Promise.all([
+      canManage ? this.treeRepository.listNodeLinkSharesForSourceTree(sourceTreeId) : [],
+      canManageHostAccess ? this.treeRepository.findNodeLinkHostShares(sourceTreeId) : [],
+      canManageHostAccess
+        ? this.treeRepository.listPendingNodeLinkInvitations(
+            sourceTreeId,
+            requestedById,
+            new Date(),
+          )
+        : [],
+    ]);
+    return {
+      canManage,
+      shares: invitations.map((invitation) => ({
+        id: invitation.id,
+        treeId: invitation.tree.id,
+        treeName: invitation.tree.name,
+        accessLevel: invitation.sharedAccessLevel,
+        maxGenerationDepth: invitation.maxGenerationDepth,
+        recipients: invitation.sharedRecipients.map(({ user }) => ({
+          id: user.id,
+          name: user.name,
+        })),
+        linkedPersonName:
+          invitation.linkedNode?.displayName ??
+          [invitation.linkedNode?.firstName, invitation.linkedNode?.lastName]
+            .filter(Boolean)
+            .join(" "),
+      })),
+      canManageHostAccess,
+      hostAccessShares: hostInvitations.map((invitation) => ({
+        id: invitation.id,
+        invitedUserName: invitation.invitedUser?.name ?? "Family member",
+        linkedPersonName:
+          invitation.linkedNode?.displayName ??
+          [invitation.linkedNode?.firstName, invitation.linkedNode?.lastName]
+            .filter(Boolean)
+            .join(" "),
+        role: invitation.role,
+      })),
+      pendingInvitations: pendingInvitations.map((invitation) => ({
+        id: invitation.id,
+        invitedUserName: invitation.invitedUser?.name ?? "Invitee",
+        connectedNodeName:
+          invitation.connectedNode?.displayName ??
+          [invitation.connectedNode?.firstName, invitation.connectedNode?.lastName]
+            .filter(Boolean)
+            .join(" "),
+        relation: invitation.connectionRelation,
+        expiresAt: invitation.expiresAt,
+      })),
+    };
   }
  
   /**

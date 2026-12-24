@@ -10,12 +10,12 @@ import { TreeRepository } from "@/modules/tree/tree.repository";
  *   ready      -> a tree to show              -> /tree
  *
  * Which tree is shown, in order:
- *   1. the one named by ?treeId=, if the user owns it or is a member
+ *   1. the one named by ?treeId=, if the user owns it, is a member, or has an active full-tree grant
  *   2. the user's own tree, once it has 2+ people
  *   3. a tree the user was invited to (members skip onboarding)
  *
- * There is no tree switcher yet, so a user who owns a finished tree and was
- * also invited to another reaches the second one through ?treeId=.
+ * The tree screen provides a selector for all accessible trees once the user
+ * has a finished owned tree or an accepted shared-tree grant.
  */
 export type UserTreeState =
   | { status: "new" }
@@ -45,12 +45,13 @@ export async function getUserTreeState(
   const ownedNodes = owned ? await repo.findNodesByTree(owned.id) : []; // oldest first
   if (owned && (ownedNodes.length >= 2 || await hasConnection(owned.id))) return { status: "ready", treeId: owned.id };
 
-  // 3. a tree the user was invited to
+  // 3. a tree the user joined
   const joined = (await repo.findByMember(userId)).find((t) => t.ownerId !== userId) ?? null;
   if (joined) return { status: "ready", treeId: joined.id };
 
   if (!owned) return { status: "new" };
 
+  const ownedNodes = await repo.findNodesByTree(owned.id); // oldest first; incomplete trees have fewer than two
   const me = ownedNodes.find((n) => n.linkedUserId === userId) ?? ownedNodes[0] ?? null;
   return { status: "incomplete", treeId: owned.id, meNodeId: me?.id ?? null };
 }

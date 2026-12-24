@@ -16,6 +16,16 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## Shared family-tree links
+
+From a family tree, use **Already on FamilyScript > Link someone's profile** to invite a registered user as a connected person. The inviter chooses the local relationship and whether the invitee gets Viewer or Editor access to that tree. The invited person reviews the request and separately controls whether to share their own tree, its access level, and recipients. Their current profile name is copied onto the linked node when they approve. The relationship appears only in the inviter's tree; neither person's saved tree is rewritten.
+
+After approval, both people can switch between trees they own or can access from the tree selector. Each owner can revoke access to their own tree independently. Pending invitations appear in the invitee's dashboard under the bell icon, even when email delivery fails. Email is only a notification; the invitee can review and respond from their dashboard.
+
+Access to the invitee's tree can be full viewer, generation-limited viewer (0–10 generations above and below, including same-generation siblings and partners), or full editor. Recipient lists are captured at approval; future tree members do not gain access automatically. Shared relatives with an exact normalized name and matching birthdate are shown once; uncertain same-name matches can be reviewed and merged for display by a tree owner or editor. These merge choices do not rewrite either person's saved records.
+
+The feature adds Prisma migrations under `prisma/migrations/`. Apply pending migrations in each environment before deploying the feature (`npx prisma migrate dev` locally and `npx prisma migrate deploy` in deployed environments).
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.

@@ -23,6 +23,17 @@ import { relationLabel } from "@/lib/tree/profile-utils";
 import type { TreeEngine } from "@/lib/tree/engine";
 import type { ApiNode, ApiRelationship, TreeFilter } from "@/lib/tree/types";
 
+type SharedMatchCandidate = {
+  invitationId: string;
+  sourceNodeId: string;
+  sourceName: string;
+  sourceBirthDate: string | null;
+  sourceTreeName: string;
+  targetNodeId: string;
+  targetName: string;
+  targetBirthDate: string | null;
+};
+
 const FILTERS: Array<{ id: TreeFilter; label: string }> = [
   { id: "everyone", label: "Everyone" },
   { id: "mine", label: "My side" },
@@ -159,6 +170,8 @@ function TreeCanvas({
     missing: boolean;
     nodes: ApiNode[];
     rels: ApiRelationship[];
+    matchCandidates: SharedMatchCandidate[];
+    canReviewSharedNodeMatches: boolean;
     derivedEdges: DerivedGraphEdge[];
     viewerNodeId: string | null;
     connectorNodes: LayoutConnectorNode[];
@@ -211,9 +224,7 @@ function TreeCanvas({
         viewerNodeId: string | null;
         connectorNodes: LayoutConnectorNode[];
         supportsDerivedRelationships: boolean;
-      }>(
-        `/api/trees/${treeId}/graph`,
-      ),
+      }>(`/api/trees/${encodeURIComponent(treeId)}/graph`),
     ]);
     const branches = await Promise.all(links.map(async link => {
       const url = "/api/trees/" + encodeURIComponent(link.invitedTreeId);
@@ -257,6 +268,41 @@ function TreeCanvas({
     setNameMatchDecisions(decisions);
   };
 
+  const reviewSharedMatch = useCallback(
+    async (candidate: SharedMatchCandidate, targetNodeId: string | null) => {
+      const actionKey = `${candidate.invitationId}:${candidate.sourceNodeId}`;
+      setReviewingMatch(actionKey);
+      setMatchReviewError("");
+      try {
+        const response = await fetch(
+          `/api/trees/${encodeURIComponent(treeId)}/shared-node-matches`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              invitationId: candidate.invitationId,
+              sourceNodeId: candidate.sourceNodeId,
+              targetNodeId,
+            }),
+          },
+        );
+        const json = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(json?.message ?? "Could not save this match decision.");
+        }
+        await load();
+      } catch (caught) {
+        setMatchReviewError(
+          caught instanceof Error ? caught.message : "Could not save this match decision.",
+        );
+      } finally {
+        setReviewingMatch(null);
+      }
+    },
+    [load, treeId],
+  );
+
   useEffect(() => {
     let alive = true;
     void Promise.resolve().then(() => alive ? load() : undefined).catch((e: Error) => alive && setError(e.message));
@@ -278,6 +324,28 @@ function TreeCanvas({
       unplacedNodes: data.nodes.filter((node) => !connectedIds.has(node.id)),
     };
   }, [data, links]);
+
+  useEffect(() => {
+    let refreshTimer: number | null = null;
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        load().catch((caught: unknown) => {
+          setError(caught instanceof Error ? caught.message : "Could not refresh your tree.");
+        });
+      }, 200);
+    };
+
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [load]);
 
   const model = useMemo(
     () =>
@@ -519,6 +587,75 @@ function TreeCanvas({
           }}
         />
       </AutoHideTopBar>
+
+      {data && data.matchCandidates.length > 0 && (
+        <aside className="absolute bottom-24 left-6 z-[90] w-[min(380px,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-[#1b0a13]/95 text-soft-ivory shadow-[0_14px_45px_rgba(0,0,0,.5)]">
+          <details className="group">
+            <summary className="cursor-pointer list-none px-4 py-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-[#d58ca4]">
+              Review {data.matchCandidates.length} possible duplicate
+              {data.matchCandidates.length === 1 ? "" : "s"}
+            </summary>
+            <div className="max-h-[45vh] overflow-y-auto border-t border-white/10 px-4 py-2">
+              <p className="mb-2 text-xs leading-5 text-soft-ivory/70">
+                Suggestions do not change either person&rsquo;s saved record.
+              </p>
+              {data.matchCandidates.map((candidate) => {
+                const actionKey = `${candidate.invitationId}:${candidate.sourceNodeId}`;
+                const busy = reviewingMatch === actionKey;
+                return (
+                  <div
+                    key={`${actionKey}:${candidate.targetNodeId}`}
+                    className="border-t border-white/10 py-3"
+                  >
+                    <p className="text-sm leading-5">
+                      <strong>{candidate.sourceName}</strong>
+                      <span className="text-soft-ivory/65"> from {candidate.sourceTreeName} may be </span>
+                      <strong>{candidate.targetName}</strong>
+                    </p>
+                    <p className="mt-1 text-xs text-soft-ivory/60">
+                      {candidate.sourceBirthDate
+                        ? `Birthdate: ${candidate.sourceBirthDate.slice(0, 10)}`
+                        : "Shared birthdate not provided"}
+                      {candidate.targetBirthDate
+                        ? ` · Existing: ${candidate.targetBirthDate.slice(0, 10)}`
+                        : ""}
+                    </p>
+                    {data.canReviewSharedNodeMatches ? (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void reviewSharedMatch(candidate, candidate.targetNodeId)}
+                          className="rounded-full bg-[#5a1b3a] px-3 py-1.5 text-xs text-white hover:bg-[#6e2447] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d58ca4] disabled:opacity-50"
+                        >
+                          {busy ? "Saving…" : "Merge for this tree"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void reviewSharedMatch(candidate, null)}
+                          className="rounded-full border border-white/20 px-3 py-1.5 text-xs hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d58ca4] disabled:opacity-50"
+                        >
+                          Keep separate
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-xs text-soft-ivory/60">
+                        Ask a tree owner or editor to review this match.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              {matchReviewError && (
+                <p role="alert" className="py-2 text-xs text-[#f0a3b8]">
+                  {matchReviewError}
+                </p>
+              )}
+            </div>
+          </details>
+        </aside>
+      )}
 
       <AddPersonModal
         open={addPersonOpen}

@@ -92,6 +92,13 @@ export class TreeNodeNotFoundError extends Error {
     this.name = "TreeNodeNotFoundError";
   }
 }
+
+export class NodeAlreadyLinkedError extends Error {
+  constructor() {
+    super("This person is already linked in the tree.");
+    this.name = "NodeAlreadyLinkedError";
+  }
+}
  
 /**
  * Thrown when a relationship lookup does not return a matching record.
@@ -188,8 +195,12 @@ export class InvitationAlreadyProcessedError extends Error {
 }
 
 export class InvitationAlreadyPendingError extends Error {
-  constructor() {
-    super("A pending invitation already exists for this person on this tree.");
+  constructor(readonly invitationId?: string) {
+    super(
+      invitationId
+        ? "A pending invitation already exists for this person on this tree. Use Retry email to resend it."
+        : "A pending invitation already exists for this person on this tree.",
+    );
     this.name = "InvitationAlreadyPendingError";
   }
 }
@@ -216,8 +227,11 @@ export class InvalidInvitationInputError extends Error {
 }
 
 export class InvitationEmailDeliveryError extends Error {
-  constructor(readonly invitationId: string) {
-    super("The invitation was created, but its email could not be delivered.");
+  constructor(
+    readonly invitationId: string,
+    message = "The invitation was created, but its email could not be delivered.",
+  ) {
+    super(message);
     this.name = "InvitationEmailDeliveryError";
   }
 }

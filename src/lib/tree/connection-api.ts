@@ -6,6 +6,7 @@ import { encodeConnectionMessage, type ConnectionRequestPlan } from "./connectio
 import { buildRelationshipPayload } from "./relation-map";
 import { validateNewEdge } from "./relationship-rules";
 import type { ApiRelationship, UserSearchResult } from "./types";
+import { InvitationRequestError } from "./invitation-api";
 
 async function readJson(res: Response) {
   const json = await res.json().catch(() => null);
@@ -43,6 +44,50 @@ export async function sendConnectionRequest(
       message: encodeConnectionMessage(plan),
     }),
   });
+  await readJson(res);
+}
+
+export async function sendNodeLinkInvitation(
+  treeId: string,
+  target: { userId: string },
+  plan: ConnectionRequestPlan,
+  role: "VIEWER" | "EDITOR",
+): Promise<void> {
+  const res = await fetch(`/api/trees/${encodeURIComponent(treeId)}/node-links`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      invitedUserId: target.userId,
+      connectedNodeId: plan.connectedId,
+      relation: plan.relation,
+      subOption: plan.subOption,
+      role,
+    }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    const details = json?.errors;
+    const invitationId =
+      details &&
+      typeof details === "object" &&
+      !Array.isArray(details) &&
+      "invitationId" in details &&
+      typeof details.invitationId === "string"
+        ? details.invitationId
+        : undefined;
+    throw new InvitationRequestError(
+      json?.message ?? `Request failed (${res.status}).`,
+      invitationId,
+    );
+  }
+}
+
+export async function resendNodeLinkInvitation(treeId: string, invitationId: string) {
+  const res = await fetch(
+    `/api/trees/${encodeURIComponent(treeId)}/node-links/${encodeURIComponent(invitationId)}/resend`,
+    { method: "POST", credentials: "same-origin" },
+  );
   await readJson(res);
 }
 
