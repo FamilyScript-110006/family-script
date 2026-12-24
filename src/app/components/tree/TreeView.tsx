@@ -180,6 +180,8 @@ function TreeCanvas({
   const [error, setError] = useState("");
   const [layoutError, setLayoutError] = useState("");
   const [nameMatchDecisions, setNameMatchDecisions] = useState<Record<string, boolean>>({});
+  const [matchReviewError, setMatchReviewError] = useState("");
+  const [reviewingMatch, setReviewingMatch] = useState<string | null>(null);
   const [nameMatchPrompt, setNameMatchPrompt] = useState<NameMatchCandidate | null>(null);
   const [filter, setFilter] = useState<TreeFilter>("everyone");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -216,9 +218,8 @@ function TreeCanvas({
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not read saved same-person choices.");
     }
-    const [nodes, rels, graph] = await Promise.all([
-      getJson<ApiNode[]>(`/api/trees/${treeId}/nodes`),
-      getJson<ApiRelationship[]>(`/api/trees/${treeId}/relationships`),
+    const [treeData, graph] = await Promise.all([
+      getJson<{nodes:ApiNode[];relationships:ApiRelationship[];matchCandidates:SharedMatchCandidate[];canReviewSharedNodeMatches:boolean}>(`/api/trees/${encodeURIComponent(treeId)}/tree-data`),
       getJson<{
         derivedEdges: DerivedGraphEdge[];
         viewerNodeId: string | null;
@@ -226,6 +227,7 @@ function TreeCanvas({
         supportsDerivedRelationships: boolean;
       }>(`/api/trees/${encodeURIComponent(treeId)}/graph`),
     ]);
+    const {nodes, relationships:rels} = treeData;
     const branches = await Promise.all(links.map(async link => {
       const url = "/api/trees/" + encodeURIComponent(link.invitedTreeId);
       try {
@@ -243,6 +245,8 @@ function TreeCanvas({
     );
     setData({
       ...merged,
+      matchCandidates: treeData.matchCandidates ?? [],
+      canReviewSharedNodeMatches: !readOnly && treeData.canReviewSharedNodeMatches,
       base: {nodes, rels},
       missing: branches.includes(null),
       derivedEdges: graph.derivedEdges,

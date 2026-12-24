@@ -554,18 +554,307 @@ export class TreeService {
    * to those involving a specific node.
    */
   async getTreeRelationships(treeId: string, userId: string, nodeId?: string) {
-    await this.getTreeById(treeId, userId);
- 
-    const relationships = await this.treeRepository.findRelationshipsByTree(treeId, nodeId);
-    // Older trees stored a longer description for this spouse status.
-    return relationships.map(link =>
-      link.type === RelationshipType.SPOUSE && link.label === "Marriage ended by death"
-        ? { ...link, label: "Widowed" }
-        : link
-    );
+    return (await this.getTreeData(treeId, userId, nodeId)).relationships;
   }
- 
-    async updateRelationship(
+
+  async getTreeData(treeId: string, userId: string, nodeId?: string) {
+    const { role } = await this.loadTreeWithRole(treeId, userId);
+    const [nodes, relationships] = await Promise.all([
+      this.treeRepository.findNodesByTree(treeId),
+      this.treeRepository.findRelationshipsByTree(treeId, nodeId),
+    ]);
+    const overlay = await this.getSharedNodeLinkOverlay(treeId, userId, nodes, relationships);
+    return {
+      nodes: this.mergeSharedRootNodes(nodes, overlay.linkedRootIds, overlay.nodes),
+      relationships: [
+        ...relationships,
+        ...overlay.relationships.filter(
+          (relationship) =>
+            !nodeId ||
+            relationship.sourceNodeId === nodeId ||
+            relationship.targetNodeId === nodeId,
+        ),
+      ].map(link => link.type === RelationshipType.SPOUSE && link.label === "Marriage ended by death"
+        ? { ...link, label: "Widowed" } : link),
+      matchCandidates: overlay.matchCandidates,
+      canReviewSharedNodeMatches: canEditTree(role),
+    };
+  }
+
+  private mergeSharedRootNodes(
+    nodes: TreeNode[],
+    linkedRootIds: Map<
+      string,
+      { sourceTreeId: string; sourceNodeId: string; accessLevel: SharedTreeAccessLevel }
+    >,
+    sharedNodes: Array<TreeNode & {
+      isSharedNode: true;
+      sourceTreeId: string;
+      sourceNodeId: string;
+      sharedAccessLevel: SharedTreeAccessLevel;
+    }>,
+  ) {
+    return [
+      ...nodes.map((node) => {
+        const sharedRoot = linkedRootIds.get(node.id);
+        return sharedRoot
+          ? {
+              ...node,
+              isSharedRoot: true,
+              sourceTreeId: sharedRoot.sourceTreeId,
+              sourceNodeId: sharedRoot.sourceNodeId,
+              sharedAccessLevel: sharedRoot.accessLevel,
+            }
+          : node;
+      }),
+      ...sharedNodes,
+    ];
+  }
+
+  private async getSharedNodeLinkOverlay(
+    treeId: string,
+    userId: string,
+    hostNodes: TreeNode[],
+    hostRelationships: Relationship[] = [],
+  ) {
+    const invitations = await this.treeRepository.findNodeLinkInvitationsByHostTree(
+      treeId,
+      userId,
+    );
+    const decisions = await this.treeRepository.findSharedNodeMatchDecisions(
+      invitations.map(({ id }) => id),
+    );
+    const sourceTreeIds = [...new Set(
+      invitations.flatMap((invitation) =>
+        invitation.sourceTreeId && invitation.sourceTree && invitation.sourceNode && invitation.linkedNode
+          ? [invitation.sourceTreeId]
+          : [],
+      ),
+    )];
+    const [sourceNodes, sourceRelationships] = await Promise.all([
+      this.treeRepository.findNodesByTrees(sourceTreeIds),
+      this.treeRepository.findRelationshipsByTrees(sourceTreeIds),
+    ]);
+    const nodesByTree = new Map<string, TreeNode[]>();
+    const relationshipsByTree = new Map<string, Relationship[]>();
+
+    for (const node of sourceNodes) {
+      const rows = nodesByTree.get(node.treeId) ?? [];
+      rows.push(node);
+      nodesByTree.set(node.treeId, rows);
+    }
+    for (const relationship of sourceRelationships) {
+      const rows = relationshipsByTree.get(relationship.treeId) ?? [];
+      rows.push(relationship);
+      relationshipsByTree.set(relationship.treeId, rows);
+    }
+
+    const nodes: Array<TreeNode & {
+      isSharedNode: true;
+      sourceTreeId: string;
+      sourceNodeId: string;
+      sharedAccessLevel: SharedTreeAccessLevel;
+    }> = [];
+    const relationships: Array<Relationship & {
+      isSharedRelationship: true;
+      sourceTreeId: string;
+    }> = [];
+    const relationshipKeys = new Set(
+      hostRelationships.map((relationship) =>
+        `${relationship.type}:${relationship.sourceNodeId}:${relationship.targetNodeId}`,
+      ),
+    );
+    const hostNodeById = new Map(hostNodes.map((node) => [node.id, node]));
+    const hostNodesByName = new Map<string, TreeNode[]>();
+    for (const hostNode of hostNodes) {
+      if (hostNode.linkedUserId) continue;
+      for (const name of normalizedNodeNames(hostNode)) {
+        const sameNameNodes = hostNodesByName.get(name) ?? [];
+        sameNameNodes.push(hostNode);
+        hostNodesByName.set(name, sameNameNodes);
+      }
+    }
+    const linkedRootIds = new Map<
+      string,
+      { sourceTreeId: string; sourceNodeId: string; accessLevel: SharedTreeAccessLevel }
+    >();
+    const matchCandidates: Array<{
+      invitationId: string;
+      sourceNodeId: string;
+      sourceName: string;
+      sourceBirthDate: string | null;
+      sourceTreeName: string;
+      targetNodeId: string;
+      targetName: string;
+      targetBirthDate: string | null;
+    }> = [];
+    const decisionsByInvitation = new Map<
+      string,
+      Map<string, (typeof decisions)[number]>
+    >();
+    for (const decision of decisions) {
+      const bySourceNode = decisionsByInvitation.get(decision.invitationId) ?? new Map();
+      bySourceNode.set(decision.sourceNodeId, decision);
+      decisionsByInvitation.set(decision.invitationId, bySourceNode);
+    }
+
+    for (const invitation of invitations) {
+      const sourceTreeId = invitation.sourceTreeId;
+      const sourceNodeId = invitation.sourceNodeId;
+      const linkedNode = invitation.linkedNode;
+      if (!sourceTreeId || !sourceNodeId || !linkedNode || !invitation.sourceTree) continue;
+
+      const treeNodes = nodesByTree.get(sourceTreeId) ?? [];
+      const treeRelationships = relationshipsByTree.get(sourceTreeId) ?? [];
+      const sourceRoot = treeNodes.find((node) => node.id === sourceNodeId);
+      if (!sourceRoot) continue;
+      if (!invitation.sharedAccessLevel) {
+        throw new InvalidInvitationInputError("The shared access level is missing.");
+      }
+
+      let includedNodes = treeNodes;
+      let includedRelationships = treeRelationships;
+      if (invitation.sharedAccessLevel === SharedTreeAccessLevel.VIEWER_LIMITED) {
+        if (invitation.maxGenerationDepth === null) {
+          throw new InvalidInvitationInputError("The shared generation limit is missing.");
+        }
+        const filtered = filterByGenerationDepth(
+          treeNodes,
+          treeRelationships,
+          sourceNodeId,
+          invitation.maxGenerationDepth,
+        );
+        includedNodes = filtered.nodes;
+        includedRelationships = filtered.relationships;
+      }
+
+      linkedRootIds.set(linkedNode.id, {
+        sourceTreeId,
+        sourceNodeId,
+        accessLevel: invitation.sharedAccessLevel,
+      });
+      const sourceIds = new Set(includedNodes.map((node) => node.id));
+      const usedHostTargets = new Set<string>();
+      const matchedNodes = new Map<string, string>();
+      const invitationDecisions = decisionsByInvitation.get(invitation.id);
+
+      for (const sourceNode of includedNodes) {
+        if (sourceNode.id === sourceNodeId || sourceNode.linkedUserId) continue;
+        const decision = invitationDecisions?.get(sourceNode.id);
+        if (decision?.decision === SharedNodeMatchDecision.KEPT_SEPARATE) continue;
+        if (decision?.decision === SharedNodeMatchDecision.MERGED && decision.targetNodeId) {
+          if (hostNodeById.has(decision.targetNodeId)) {
+            matchedNodes.set(sourceNode.id, decision.targetNodeId);
+            usedHostTargets.add(decision.targetNodeId);
+          }
+          continue;
+        }
+
+        const sourceDate = birthDateKey(sourceNode);
+        const sameNameCandidateIds = new Set<string>();
+        for (const name of normalizedNodeNames(sourceNode)) {
+          for (const candidate of hostNodesByName.get(name) ?? []) {
+            sameNameCandidateIds.add(candidate.id);
+          }
+        }
+        const sameNameCandidates = [...sameNameCandidateIds]
+          .map((id) => hostNodeById.get(id))
+          .filter((hostNode): hostNode is TreeNode => {
+            if (
+              !hostNode ||
+              hostNode.id === linkedNode.id ||
+              usedHostTargets.has(hostNode.id)
+            ) {
+              return false;
+            }
+            const targetDate = birthDateKey(hostNode);
+            return !sourceDate || !targetDate || sourceDate === targetDate;
+          });
+        const exactBirthDateCandidates = sameNameCandidates.filter(
+          (hostNode) =>
+            sourceDate !== null && birthDateKey(hostNode) === sourceDate,
+        );
+
+        if (
+          exactBirthDateCandidates.length === 1 &&
+          sameNameCandidates.length === 1
+        ) {
+          const target = exactBirthDateCandidates[0];
+          matchedNodes.set(sourceNode.id, target.id);
+          usedHostTargets.add(target.id);
+          continue;
+        }
+
+        const reviewCandidates = sameNameCandidates.filter(
+          (hostNode) =>
+            !sourceDate ||
+            !birthDateKey(hostNode) ||
+            sourceDate === birthDateKey(hostNode),
+        );
+        for (const target of reviewCandidates) {
+          matchCandidates.push({
+            invitationId: invitation.id,
+            sourceNodeId: sourceNode.id,
+            sourceName:
+              sourceNode.displayName ??
+              [sourceNode.firstName, sourceNode.lastName].filter(Boolean).join(" "),
+            sourceBirthDate: sourceDate,
+            sourceTreeName: invitation.sourceTree.name,
+            targetNodeId: target.id,
+            targetName:
+              target.displayName ??
+              [target.firstName, target.lastName].filter(Boolean).join(" "),
+            targetBirthDate: birthDateKey(target),
+          });
+        }
+      }
+
+      const remapNodeId = (id: string) => {
+        if (id === sourceNodeId) return linkedNode.id;
+        return matchedNodes.get(id) ?? `share_${invitation.id}_${id}`;
+      };
+
+      for (const node of includedNodes) {
+        if (node.id === sourceNodeId || matchedNodes.has(node.id)) continue;
+        nodes.push({
+          ...node,
+          id: remapNodeId(node.id),
+          treeId,
+          linkedUserId: null,
+          isSharedNode: true,
+          sourceTreeId,
+          sourceNodeId: node.id,
+          sharedAccessLevel: invitation.sharedAccessLevel,
+        });
+      }
+      for (const relationship of includedRelationships) {
+        if (
+          !sourceIds.has(relationship.sourceNodeId) ||
+          !sourceIds.has(relationship.targetNodeId)
+        ) {
+          continue;
+        }
+        const sourceNodeId = remapNodeId(relationship.sourceNodeId);
+        const targetNodeId = remapNodeId(relationship.targetNodeId);
+        const relationshipKey = `${relationship.type}:${sourceNodeId}:${targetNodeId}`;
+        if (relationshipKeys.has(relationshipKey)) continue;
+        relationshipKeys.add(relationshipKey);
+        relationships.push({
+          ...relationship,
+          id: `share_${invitation.id}_${relationship.id}`,
+          treeId,
+          sourceNodeId,
+          targetNodeId,
+          isSharedRelationship: true,
+          sourceTreeId,
+        });
+      }
+    }
+
+    return { nodes, relationships, linkedRootIds, matchCandidates };
+  }
+
+  async updateRelationship(
     treeId: string,
     relationshipId: string,
     userId: string,
@@ -930,7 +1219,7 @@ export class TreeService {
     invitedById: string,
     data: ReturnType<typeof inviteNodeLinkSchema.parse>,
   ) {
-    const tree = await this.getTreeForInvitation(treeId, invitedById);
+    const { tree, inviter } = await this.getTreeForInvitation(treeId, invitedById);
     if (tree.type !== TreeType.FAMILY) {
       throw new InvalidInvitationInputError("People can only be linked in a family tree.");
     }
@@ -950,9 +1239,6 @@ export class TreeService {
 
     if (!invitee) throw new UserNotFoundError();
     if (invitee.id === invitedById) throw new CannotInviteSelfError();
-
-    const inviter = await this.treeRepository.findUserById(invitedById);
-    if (!inviter) throw new UserNotFoundError();
 
     if (await this.treeRepository.findNodeByLinkedUser(treeId, invitee.id)) {
       throw new NodeAlreadyLinkedError();
@@ -1007,7 +1293,7 @@ export class TreeService {
     await this.sendContributorInvitationEmail(
       invitation,
       tree.name,
-      inviter.name,
+      invitationSender(inviter),
     );
 
     return invitation;
@@ -1083,7 +1369,7 @@ export class TreeService {
     invitationId: string,
     requestedById: string,
   ) {
-    const tree = await this.getTreeForInvitation(treeId, requestedById);
+    const { tree, inviter } = await this.getTreeForInvitation(treeId, requestedById);
     const invitation = await this.treeRepository.findInvitationById(treeId, invitationId);
     if (!invitation || invitation.kind !== InvitationKind.NODE_LINK) {
       throw new InvitationNotFoundError();
@@ -1100,14 +1386,11 @@ export class TreeService {
       throw new InvitationExpiredError();
     }
 
-    const inviter = await this.treeRepository.findUserById(invitation.invitedById);
-    if (!inviter) throw new UserNotFoundError();
-
     assertEmailDeliveryConfigured();
     await this.sendContributorInvitationEmail(
       invitation,
       tree.name,
-      inviter.name,
+      invitationSender(inviter),
       this.getInvitationUrl(invitation.token),
     );
     return invitation;

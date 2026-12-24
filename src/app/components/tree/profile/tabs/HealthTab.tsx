@@ -1,6 +1,6 @@
 import { ProfileEditButton, ProfileError, sectionTitle, type TabContext } from "./shared";
 
-export default function HealthTab({ node, profile, canEdit, onRetryProfile, onEdit }: TabContext) {
+export default function HealthTab({ node, profile, canEdit, readOnly, onRetryProfile, onEdit }: TabContext) {
   const p = profile?.status === "ready" ? profile.profile : null;
   const blood = node?.bloodGroup || p?.bloodGroup || null;
   const conditions = p?.hereditaryDisorders ?? [];

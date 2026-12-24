@@ -2,11 +2,12 @@
 import { Prisma, Tree, TreeNode, Relationship, FamilyProfile, OrganizationProfile, TribeProfile, Invitation, TreeMember } from "@prisma/client";
 
 import { PrismaClient } from "@prisma/client";
-import { TreeMemberRole, InvitationStatus } from "@prisma/client";
+import crypto from "crypto";
+import { TreeMemberRole, InvitationStatus, InvitationKind, SharedTreeAccessLevel, SharedTreeAudience, SharedNodeMatchDecision, TreeType } from "@prisma/client";
 
 import { planSiblingParents, wouldCreateParentCycle } from "@/lib/tree/relationship-rules";
 import { storeProfileSuggestionValue } from "./profile-suggestions";
-import { NodeNotInTreeError, RelationshipCycleError, RelationshipAlreadyExistsError, InvalidTreeOperationError, TreeNodeNotFoundError } from "./tree.errors";
+import { NodeAlreadyLinkedError, NodeNotInTreeError, RelationshipCycleError, RelationshipAlreadyExistsError, InvalidTreeOperationError, TreeNodeNotFoundError } from "./tree.errors";
 import type { CreateRelationshipInput } from "./tree.types";
 
 export class TreeRepository {

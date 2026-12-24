@@ -83,6 +83,8 @@ model User {
   treeMembers           TreeMember[]
   treeLayoutPreferences TreeLayoutPreference[]
   treeConnections TreeConnection[]
+  invitationRecipients InvitationRecipient[] @relation("InvitationRecipientUser")
+  reviewedNodeMatches SharedNodeMatch[] @relation("SharedNodeMatchReviewer")
   linkedNodes           TreeNode[]
   profileSuggestionsCreated  ProfileSuggestion[] @relation("ProfileSuggestionAuthor")
   profileSuggestionsReviewed ProfileSuggestion[] @relation("ProfileSuggestionReviewer")

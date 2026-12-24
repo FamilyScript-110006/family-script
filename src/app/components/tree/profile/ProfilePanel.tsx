@@ -99,7 +99,7 @@ export default function ProfilePanel({
   person,
   node,
   isLocalTreeOwner,
-  readOnly,
+  readOnly: viewOnly,
   model,
   rels,
   supportsDerivedRelationships,
@@ -112,7 +112,8 @@ export default function ProfilePanel({
   onToggleExpanded,
 }: Props) {
   const uid = useId();
-  const readOnly = Boolean(node?.isSharedNode || node?.isSharedRoot);
+  const sharedProfile = Boolean(node?.isSharedNode || node?.isSharedRoot);
+  const readOnly = viewOnly || sharedProfile;
   const panelRef = useRef<HTMLElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -806,7 +807,7 @@ export default function ProfilePanel({
         }`}
       >
         <div className={expanded ? "max-w-[900px]" : ""}>
-          {readOnly && (
+          {sharedProfile && (
             <p className="mb-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-soft-ivory/70">
               {node?.isSharedRoot
                 ? "This linked profile is read-only. Its name is the snapshot captured when the link was approved."
@@ -907,6 +908,7 @@ export default function ProfilePanel({
               model={model}
               rels={rels}
               canEdit={canReviewSuggestions}
+              readOnly={readOnly}
               onChanged={onRelationshipsChanged}
               supportsDerivedRelationships={supportsDerivedRelationships}
             />

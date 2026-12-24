@@ -6,6 +6,7 @@ export default function BirthplaceTab({
   node,
   profile,
   canEdit,
+  readOnly,
   onRetryProfile,
   onEdit,
 }: TabContext) {
