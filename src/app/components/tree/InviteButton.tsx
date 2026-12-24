@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { FiGitBranch, FiLock, FiX } from "react-icons/fi";
 import ShareTreeInvitationPanel from "./ShareTreeInvitationPanel";
+import { resendTreeShareInvitation } from "@/lib/tree/invitation-api";
+import { resendNodeLinkInvitation } from "@/lib/tree/connection-api";
 
 const roles = {
   VIEWER: "Viewer",
@@ -18,6 +20,7 @@ type Person = {
   avatarUrl?: string | null;
   role: keyof typeof roles | "OWNER" | "ADMIN";
   pending?: boolean;
+  kind?: "TREE_MEMBER" | "NODE_LINK";
 };
 type Access = { id: string; name: string; userId: string; people: Person[] };
 
@@ -63,6 +66,8 @@ function InviteDialog({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [resending, setResending] = useState<string | null>(null);
+  const [resent, setResent] = useState<string | null>(null);
   const activeId = useRef(treeId);
 
   useEffect(() => {
@@ -107,7 +112,25 @@ function InviteDialog({
     return () => controller.abort();
   }, [revision]);
 
+  async function resend(person: Person) {
+    if (!access || resending || saving) return;
+    setResending(person.id);
+    setResent(null);
+    setError("");
+    setNotice("");
+    try {
+      const send = person.kind === "NODE_LINK" ? resendNodeLinkInvitation : resendTreeShareInvitation;
+      await send(access.id, person.id);
+      setResent(person.id);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not resend the invitation.");
+    } finally {
+      setResending(null);
+    }
+  }
+
   async function changeRole(person: Person, role: string) {
+    setResent(null);
     if (!access) return;
     setSaving(true);
     setError("");
@@ -244,6 +267,20 @@ function InviteDialog({
                             {person.email}
                           </p>
                         )}
+                        {person.pending && person.email && (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs">
+                            <button
+                              type="button"
+                              aria-label={"Resend email to " + person.email}
+                              disabled={saving || !!resending}
+                              onClick={() => void resend(person)}
+                              className="cursor-pointer py-1 text-[#f4c5d5] underline underline-offset-4 hover:text-white disabled:cursor-wait disabled:opacity-60"
+                            >
+                              {resending === person.id ? "Sending…" : "Resend email"}
+                            </button>
+                            {resent === person.id && <span role="status">Email sent</span>}
+                          </div>
+                        )}
                       </div>
                       {person.pending && (
                         <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[11px] text-stone-900">
@@ -258,7 +295,7 @@ function InviteDialog({
                         <select
                           aria-label={"Access for " + person.name}
                           value={person.role}
-                          disabled={saving}
+                          disabled={saving || !!resending}
                           onChange={(e) =>
                             void changeRole(person, e.target.value)
                           }

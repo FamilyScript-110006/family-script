@@ -1,4 +1,5 @@
 "use client";
+import { withReturnPath } from "@/lib/auth/return-path";
 
 import Link from "next/link";
 import { FormEvent, useState } from "react";
@@ -12,7 +13,9 @@ const RESEND_COOLDOWN = 60;
 export default function VerifyEmailCode({
   email,
   sent,
+  callbackURL,
 }: {
+  callbackURL?: string;
   email?: string;
   sent: boolean;
 }) {
@@ -59,7 +62,7 @@ export default function VerifyEmailCode({
         return;
       }
 
-      router.replace("/sign-in?reason=email-verified");
+      router.replace(withReturnPath("/sign-in?reason=email-verified",callbackURL));
     } catch (verificationError) {
       if (isAuthApiError(verificationError)) {
         if (process.env.NODE_ENV === "development") {
@@ -229,7 +232,7 @@ export default function VerifyEmailCode({
       </button>
 
       <Link
-        href={hasKnownEmail ? "/sign-up" : "/sign-in"}
+        href={withReturnPath(hasKnownEmail ? "/sign-up" : "/sign-in",callbackURL)}
         className="futura-light text-[14px] text-antique-gold underline underline-offset-2 hover:opacity-70"
       >
         {hasKnownEmail ? "Change email address" : "Return to sign in"}

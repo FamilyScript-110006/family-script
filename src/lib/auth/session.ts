@@ -43,6 +43,7 @@ export async function getSession() {
 
     let appUser = appUsers[0];
 
+    const newlyVerified = !appUser?.emailVerified;
     if (!appUser) {
       appUser = await prisma.user.upsert({
         where: { email: appEmail },
@@ -80,6 +81,12 @@ export async function getSession() {
       return null;
     }
 
+    if (newlyVerified) {
+      await notifyInviters(appEmail, appUser.id).catch(() => {
+        console.error("Could not notify family tree inviters.");
+      });
+    }
+
     return {
       ...data,
       user: {
@@ -92,4 +99,28 @@ export async function getSession() {
     console.error("Failed to retrieve auth session:", error);
     return null;
   }
+}
+async function notifyInviters(email: string, userId: string) {
+  const pending = await prisma.invitation.findMany({
+    where: {
+      email: { equals: email, mode: "insensitive" },
+      invitedUserId: null, invitedById: { not: userId },
+      kind: "TREE_MEMBER", status: "PENDING", expiresAt: { gt: new Date() }, revokedAt: null,
+      tree: { deletedAt: null, isArchived: false },
+    },
+    select: { id: true, invitedById: true, treeId: true, tree: { select: { name: true } } },
+  });
+  if (!pending.length) return;
+  await prisma.notification.createMany({
+    skipDuplicates: true,
+    data: pending.map(invite => ({
+      id: "joined-" + invite.id,
+      userId: invite.invitedById,
+      type: "INVITATION" as const,
+      title: email + " joined FamilyScript",
+      message: "Your invitation to " + invite.tree.name + " was sent to this address. They can now respond from their dashboard.",
+      entityType: "TREE_SIGNUP",
+      entityId: invite.treeId,
+    })),
+  });
 }

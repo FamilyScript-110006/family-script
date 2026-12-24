@@ -3,13 +3,13 @@ import { Stage, VerifyEmailCode } from "@/app/components/auth";
 export default async function VerifyEmailPendingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ email?: string; sent?: string }>;
+  searchParams: Promise<{ email?: string; callbackURL?: string; sent?: string }>;
 }) {
-  const { email, sent } = await searchParams;
+  const { email, sent, callbackURL } = await searchParams;
 
   return (
     <Stage>
-      <VerifyEmailCode email={email} sent={sent === "1"} />
+      <VerifyEmailCode callbackURL={callbackURL} email={email} sent={sent === "1"} />
     </Stage>
   );
 }

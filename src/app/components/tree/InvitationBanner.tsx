@@ -1,12 +1,14 @@
 ﻿"use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { FiBell, FiCheckCircle, FiX, FiXCircle } from "react-icons/fi";
+import { FiBell, FiX } from "react-icons/fi";
 
 const roles = { VIEWER: "Viewer", EDITOR: "Memory Keeper", CONTRIBUTOR: "Contributor", ADMIN: "Admin" };
+type Signup = { id: string; title: string; message: string; entityId: string | null };
 type Invite = {
   id: string;
+  reviewPath: string | null;
   inviter: string;
   treeName: string;
   role: keyof typeof roles;
@@ -26,14 +28,34 @@ export default function InvitationBanner({
 }) {
   const router = useRouter();
   const [items, setItems] = useState<Invite[]>([]);
-  const [dismissed, setDismissed] = useState<string[]>([]);
-  const [busy, setBusy] = useState<"accept" | "decline" | null>(null);
+  const [updates, setUpdates] = useState<Signup[]>([]);
+  const count = items.length + updates.length;
+  const root = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState<"accept" | "decline" | "read" | null>(null);
   const [error, setError] = useState("");
-  const [showEmpty, setShowEmpty] = useState(false);
   const [reload, setReload] = useState(0);
   const [failed, setFailed] = useState(false);
 
-  const current = items.find((item) => !dismissed.includes(item.id));
+  useEffect(() => {
+    if (!open) return;
+    function outside(event: PointerEvent) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+        root.current?.querySelector("button")?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (busy) return;
@@ -44,23 +66,14 @@ export default function InvitationBanner({
       pending = true;
 
       try {
-        const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
+        const response = await fetch(endpoint + "?updates=1", { cache: "no-store", signal: controller.signal });
         if (!response.ok) throw new Error();
-        const { data } = (await response.json()) as { data: Invite[] };
+        const { data } = (await response.json()) as { data: { items: Invite[]; updates: Signup[] } };
         if (controller.signal.aborted) return;
         setFailed(false);
-        setItems(data);
-        setDismissed(
-          data
-            .filter((item) => {
-              try {
-                return sessionStorage.getItem("invite-hidden:" + item.id) === item.expiresAt;
-              } catch {
-                return false;
-              }
-            })
-            .map((item) => item.id),
-        );
+        setItems(data.items);
+        setUpdates(data.updates);
+        setLoaded(true);
       } catch {
         if (!controller.signal.aborted) setFailed(true);
       } finally {
@@ -79,31 +92,29 @@ export default function InvitationBanner({
     };
   }, [busy, reload]);
 
-  function dismiss(item: Invite) {
-    try {
-      sessionStorage.setItem("invite-hidden:" + item.id, item.expiresAt);
-    } catch {}
-    setDismissed((previous) => [...previous, item.id]);
+  async function dismiss(id: string) {
+    setBusy("read");
     setError("");
-    setShowEmpty(false);
-  }
-
-  function reopen() {
-    for (const item of items) {
-      try {
-        sessionStorage.removeItem("invite-hidden:" + item.id);
-      } catch {}
+    try {
+      const response = await fetch(endpoint, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      if (!response.ok) throw new Error();
+      setUpdates(old => old.filter(update => update.id !== id));
+    } catch {
+      setError("Could not dismiss notification.");
+    } finally {
+      setBusy(null);
     }
-    setDismissed([]);
-    setShowEmpty(!items.length && !showEmpty);
-    setReload((value) => value + 1);
   }
 
-  async function respond(action: "accept" | "decline") {
+  async function respond(current: Invite, action: "accept" | "decline") {
     if (!current || busy) return;
     setBusy(action);
     setError("");
-    setShowEmpty(false);
+
     try {
       const response = await fetch(endpoint, {
         method: "POST",
@@ -121,106 +132,51 @@ export default function InvitationBanner({
     }
   }
 
-  const position = onboarding ? "fixed right-3 top-3 z-[2100]" : "relative";
-  const banner =
-    "fixed right-3 sm:right-5 " +
-    (onboarding ? "top-3 z-[2101]" : "top-20 z-[1050]") +
-    " futura-medium rounded-[20px] border border-white/10 bg-[#30101f] text-[#fffaf4] shadow-[0_12px_35px_rgba(0,0,0,.32)]";
+
   return (
-    <>
-      {(!onboarding || (items.length > 0 && !current)) && (
-        <button
-          type="button"
-          disabled={!!busy}
-          onClick={reopen}
-          aria-label={"Notifications, " + items.length + " pending invitations"}
-          className={
-            position +
-            " inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#4a0626] hover:bg-black/5 " +
-            (onboarding ? "bg-white" : "")
-          }
-        >
-          <FiBell size={20} />
-          {items.length > 0 && (
-            <span className="absolute top-0 right-0 grid min-w-4 h-4 place-items-center rounded-full bg-[#540625] px-1 text-[10px] text-white">
-              {items.length}
-            </span>
-          )}
-        </button>
-      )}
-      {!hidden && current && (
-        <section
-          key={current.id}
-          aria-label="Family tree invitation"
-          aria-live="polite"
-          className={banner + " w-[min(760px,calc(100vw-1.5rem))] px-4 py-3 sm:max-w-[calc(100vw-6rem)]"}
-        >
-          <div className="flex flex-wrap items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={current.image || "/favicon/logo.png"}
-              alt=""
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                if (!e.currentTarget.src.endsWith("/favicon/logo.png"))
-                  e.currentTarget.src = "/favicon/logo.png";
-              }}
-              className="size-11 shrink-0 rounded-full border border-[#cbab78] bg-[#4a0626] object-cover"
-            />
-            <div className="min-w-0 flex-1 pr-7 sm:pr-0">
-              <p className="text-[14px] leading-5 [overflow-wrap:anywhere]">
-                {current.inviter} invited you to {current.treeName} as {roles[current.role]}.
-              </p>
-              <p className="mt-0.5 text-[12px] text-white/65">
-                {current.people} {current.people === 1 ? "person" : "people"} &middot; {current.generations}{" "}
-                {current.generations === 1 ? "generation" : "generations"}
-              </p>
-            </div>
-            <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={() => respond("accept")}
-                className="flex cursor-pointer items-center gap-2 rounded-full border border-[#913154] bg-[#51051f] px-5 py-2 text-xs hover:bg-[#751735] active:scale-95 disabled:opacity-60"
-              >
-                <FiCheckCircle />
-                {busy === "accept" ? "Joining…" : "Accept"}
-              </button>
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={() => respond("decline")}
-                className="flex cursor-pointer items-center gap-2 rounded-full border border-white/15 bg-white/10 px-5 py-2 text-xs hover:bg-white/20 active:scale-95 disabled:opacity-60"
-              >
-                <FiXCircle />
-                {busy === "decline" ? "Declining…" : "Decline"}
-              </button>
-              <button
-                type="button"
-                aria-label="Dismiss invitation for now"
-                disabled={!!busy}
-                onClick={() => dismiss(current)}
-                className="cursor-pointer rounded-full p-1 hover:bg-white/10 max-sm:absolute max-sm:top-3 max-sm:right-3"
-              >
-                <FiX size={18} />
-              </button>
-            </div>
+    <div ref={root} className={onboarding ? "fixed right-3 top-3 z-[2100]" : "relative shrink-0"}>
+      <button type="button" aria-label={"Notifications, " + count + " unread notifications"}
+        aria-expanded={open && !hidden}
+        onClick={() => {
+          if (!open) setReload(value => value + 1);
+          setOpen(!open);
+        }}
+        className={"relative inline-flex size-10 items-center justify-center rounded-full text-[#4a0626] hover:bg-black/5 " + (onboarding ? "bg-white" : "")}>
+        <FiBell size={20} />
+        {!!count && <span className="absolute right-0 top-0 rounded-full bg-[#540625] px-1.5 text-xs text-white">{count}</span>}
+      </button>
+      {open && !hidden && (
+        <section aria-label="Notifications" className="absolute -right-2 top-full z-[2101] mt-2 max-h-[75dvh] w-[min(380px,80vw)] overflow-y-auto rounded-2xl border border-white/15 bg-[#30101f] p-5 text-left text-sm text-[#fffaf4] shadow-xl">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg">Notifications</h2>
+            <button type="button" aria-label="Close invitations" onClick={() => setOpen(false)}><FiX size={20} /></button>
           </div>
-          {error && (
-            <p role="alert" className="mt-2 text-sm text-rose-200">
-              {error}
-            </p>
-          )}
+          {failed && <p role="alert">Could not refresh invitations.</p>}
+          {error && <p role="alert">{error}</p>}
+          {!failed && !count && <p className="mt-4 opacity-75">{loaded ? "No new notifications." : "Checking invitations..."}</p>}
+          {updates.map(update => (
+            <article key={update.id} className="mt-4 border-t border-white/15 pt-4 wrap-anywhere">
+              <strong>{update.title}</strong>
+              <p className="my-2 opacity-80">{update.message}</p>
+              <div className="flex justify-between">
+                {update.entityId && <a className="underline" href={"/tree?treeId=" + encodeURIComponent(update.entityId)}>Open tree</a>}
+                <button type="button" disabled={!!busy} onClick={() => dismiss(update.id)}>Dismiss</button>
+              </div>
+            </article>
+          ))}
+          {items.map(item => (
+            <article key={item.id} className="mt-4 border-t border-white/15 pt-4 wrap-anywhere">
+              <strong>{item.inviter}</strong> {item.reviewPath ? "requested a profile link in" : "invited you to view"} <strong>{item.treeName}</strong>
+              <p className="mt-2 text-xs opacity-75">{roles[item.role]} &middot; {item.people} people &middot; Expires {new Date(item.expiresAt).toLocaleDateString()}</p>
+              <div className="mt-4 flex gap-4">
+                {item.reviewPath ? <a href={item.reviewPath}>Review request</a> :
+                  <button type="button" disabled={!!busy} onClick={() => respond(item, "accept")} className="rounded-full bg-[#fffaf4] px-4 py-2 text-[#540625]">Accept &amp; view tree</button>}
+                <button type="button" disabled={!!busy} onClick={() => respond(item, "decline")}>Decline</button>
+              </div>
+            </article>
+          ))}
         </section>
       )}
-      {!hidden && !current && showEmpty && (
-        <div role="status" className={banner + " flex items-center gap-3 p-4 text-sm"}>
-          {failed ? "Could not load invitations." : "No pending invitations."}
-          <button type="button" aria-label="Close notifications" onClick={() => setShowEmpty(false)}>
-            <FiX />
-          </button>
-        </div>
-      )}
-    </>
+    </div>
   );
 }

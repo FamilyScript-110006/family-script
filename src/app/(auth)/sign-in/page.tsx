@@ -1,4 +1,5 @@
 import { SignInForm, Stage } from "@/app/components/auth";
+import { authReturnPath } from "@/lib/auth/return-path";
 
 export default async function SignInPage({
   searchParams,
@@ -6,11 +7,7 @@ export default async function SignInPage({
   searchParams: Promise<{ reason?: string; callbackURL?: string | string[] }>;
 }) {
   const { reason, callbackURL: requestedCallbackURL } = await searchParams;
-  const callbackURL =
-    typeof requestedCallbackURL === "string" &&
-    /^\/invitations\/tree\/[0-9a-f-]{36}$/i.test(requestedCallbackURL)
-      ? requestedCallbackURL
-      : "/candidate-dashboard";
+  const callbackURL = authReturnPath(requestedCallbackURL);
 
   return (
     <Stage>

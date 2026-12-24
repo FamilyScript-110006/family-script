@@ -5,9 +5,9 @@ import { Stage, VerifyEmailCode } from "@/app/components/auth";
 export default async function VerifyEmailCodePage({
   searchParams,
 }: {
-  searchParams: Promise<{ email?: string; sent?: string }>;
+  searchParams: Promise<{ email?: string; callbackURL?: string; sent?: string }>;
 }) {
-  const { email, sent } = await searchParams;
+  const { email, sent, callbackURL } = await searchParams;
 
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     redirect("/sign-up");
@@ -15,7 +15,7 @@ export default async function VerifyEmailCodePage({
 
   return (
     <Stage>
-      <VerifyEmailCode email={email} sent={sent === "1"} />
+      <VerifyEmailCode callbackURL={callbackURL} email={email} sent={sent === "1"} />
     </Stage>
   );
 }

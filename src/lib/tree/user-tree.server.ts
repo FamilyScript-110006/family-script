@@ -25,6 +25,7 @@ export type UserTreeState =
 export async function getUserTreeState(
   userId: string,
   preferredTreeId?: string | null,
+  ownOnly = false,
 ): Promise<UserTreeState> {
   const repo = new TreeRepository(prisma);
   const hasConnection = async (treeId:string) => !!(await prisma.treeConnection.findFirst({
@@ -46,7 +47,7 @@ export async function getUserTreeState(
   if (owned && (ownedNodes.length >= 2 || await hasConnection(owned.id))) return { status: "ready", treeId: owned.id };
 
   // 3. a tree the user joined
-  const joined = (await repo.findByMember(userId)).find((t) => t.ownerId !== userId) ?? null;
+  const joined = ownOnly ? null : (await repo.findByMember(userId)).find((t) => t.ownerId !== userId) ?? null;
   if (joined) return { status: "ready", treeId: joined.id };
 
   if (!owned) return { status: "new" };

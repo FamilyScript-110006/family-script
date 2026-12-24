@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
+import InvitationBanner from "./InvitationBanner";
 import InviteButton from "./InviteButton";
 
 type Props = {
@@ -206,9 +207,7 @@ export default function TreeTopBar({
       <button type="button" aria-label="Messages" className="text-[#4a1230]">
         {icon(<path d="M4 5h16v11H9l-5 4z" />)}
       </button>
-      <button type="button" aria-label="Notifications" className="text-[#4a1230]">
-        {icon(<path d="M6 16V11a6 6 0 1 1 12 0v5l2 2H4zM10 21h4" />)}
-      </button>
+      <InvitationBanner />
       <div className="h-10 w-10 max-sm:hidden rounded-full bg-[#4a1230]" aria-label="Your profile" />
     </div>
   );

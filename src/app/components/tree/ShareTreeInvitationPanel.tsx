@@ -325,7 +325,7 @@ function InvitationContent({
             {
               id: term,
               name: term,
-              detail: "Email invitation",
+              detail: "Invite by email",
               avatarUrl: null,
               status: "",
             },
@@ -385,6 +385,7 @@ function InvitationContent({
             placeholder="Enter a name, email or @username"
             onChange={(e) => {
               setQuery(e.target.value);
+              setRole("VIEWER");
               setSelectedUserId(null);
               setSendError(null);
               setSentTo(null);
@@ -398,6 +399,7 @@ function InvitationContent({
               ? "Search results"
               : "People in " + (access?.name || "this tree")}
           </h3>
+          {email && <p role="status" className="py-3 text-sm text-[#f4c5d5]">This email is not on Family Script yet. Choose an access level to invite them.</p>}
           <div
             className="fs-scroll max-h-40 flex-1 divide-y divide-white/10 overflow-y-auto overscroll-contain pr-1"
             aria-busy={waiting}
@@ -565,6 +567,7 @@ function InvitationContent({
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
+                setRole("VIEWER");
                 setSelectedUserId(null);
                 setInviteLabel(null);
                 setSendError(null);
@@ -614,7 +617,7 @@ function InvitationContent({
               matchingResults.length === 0 && (
                 <p className="px-1 py-2 text-[12px] text-soft-ivory/55">
                   {EMAIL_RE.test(term)
-                    ? "No active member found for this email. You can still invite them by email."
+                    ? "This email is not on Family Script yet. Choose an access level to send a sign-in link."
                     : "No Family Script members found."}
                 </p>
               )}
@@ -654,7 +657,7 @@ function InvitationContent({
                   <option value="VIEWER">Viewer</option>
                   <option value="CONTRIBUTOR">Contributor</option>
                   <option value="EDITOR">
-                    {onInvited ? "Memory Keeper" : "Editor"}
+                    Memory Keeper
                   </option>
                 </select>
               </label>
@@ -682,7 +685,7 @@ function InvitationContent({
                   : selectedUser
                     ? "Invite to share this tree"
                     : canInviteByEmail
-                      ? "Send email invitation"
+                      ? "Invite"
                       : "Invite to share this tree"}
               </button>
             </div>

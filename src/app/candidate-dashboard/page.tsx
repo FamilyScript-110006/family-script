@@ -27,7 +27,7 @@ export default async function CandidateDashboardPage() {
       <div className="mx-auto max-w-[1500px]">
         <p className="mb-5 rounded-xl border border-[#e7c98f]/30 bg-[#e7c98f]/10 px-4 py-3 text-sm leading-5 text-soft-ivory">
           <strong>Family Script is currently for testing only.</strong>{" "}
-          For legal protection, we will remove your data from our databases.
+          Hence we will remove your data from our databases.
         </p>
         <DashboardWelcome firstName={firstName} />
         <div className="mt-8">

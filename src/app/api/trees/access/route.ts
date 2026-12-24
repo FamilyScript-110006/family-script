@@ -46,9 +46,10 @@ export async function GET(request: Request) {
           orderBy: { joinedAt: "asc" },
         },
         invitations: {
-          where: { status: "PENDING", expiresAt: { gt: new Date() } },
+          where: { status: "PENDING", revokedAt: null, expiresAt: { gt: new Date() } },
           select: {
             id: true,
+            kind: true,
             email: true,
             role: true,
             invitedUser: { select: { id: true, name: true, avatarUrl: true } },
@@ -73,6 +74,7 @@ export async function GET(request: Request) {
           .map((m) => ({ ...m.user, role: m.role })),
         ...tree.invitations.map((i) => ({
           id: i.id,
+          kind: i.kind,
           invitedUserId: i.invitedUser?.id,
           email: i.email,
           name: i.invitedUser?.name ?? i.email ?? "Guest",

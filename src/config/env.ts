@@ -30,6 +30,7 @@ const envSchema = z.object({
   // ImageKit avatar storage
   IMAGEKIT_PUBLIC_KEY: z.string().optional(),
   IMAGEKIT_PRIVATE_KEY: z.string().optional(),
+  IMAGEKIT_FOLDER_PREFIX: z.string().optional(),
   NEXT_PUBLIC_IMAGEKIT_URL_ENDPOINT: z.string().url().optional(),
 
   // Runtime

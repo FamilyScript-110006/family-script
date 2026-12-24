@@ -23,6 +23,7 @@ export default function ScrollToTop() {
     pathname === "/" ||
     pathname.startsWith("/candidate-dashboard") ||
     pathname.startsWith("/tree") ||
+    pathname.startsWith("/invitations/tree/") ||
     pathname.startsWith("/timeline")
   ) {
     return null;

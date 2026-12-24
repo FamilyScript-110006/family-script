@@ -1,4 +1,5 @@
 "use client";
+import { withReturnPath } from "@/lib/auth/return-path";
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
@@ -136,7 +137,7 @@ export default function SignInForm({
         });
       }
 
-      window.location.assign("/candidate-dashboard");
+      window.location.assign(callbackURL);
     } catch (error) {
       if (isAuthApiError(error)) {
         if (process.env.NODE_ENV === "development") {
@@ -251,7 +252,7 @@ export default function SignInForm({
         Log in to your account
       </p>
       <p className="futura-light mb-1 text-center text-[14px] text-antique-gold">
-        <Link href="/sign-up" className="underline underline-offset-2 hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-antique-gold">
+        <Link href={withReturnPath("/sign-up",callbackURL)} className="underline underline-offset-2 hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-antique-gold">
           Don&apos;t have an account? Sign up
         </Link>
       </p>
@@ -333,7 +334,7 @@ export default function SignInForm({
             <>
               {" "}
               <Link
-                href={`/verify-email/pending?email=${encodeURIComponent(email.trim())}`}
+                href={withReturnPath(`/verify-email/pending?email=${encodeURIComponent(email.trim())}`,callbackURL)}
                 className="text-antique-gold underline underline-offset-2 hover:opacity-70"
               >
                 Resend verification email
@@ -345,7 +346,7 @@ export default function SignInForm({
               {" "}
               New to Family Script?{" "}
               <Link
-                href="/sign-up"
+                href={withReturnPath("/sign-up",callbackURL)}
                 className="text-antique-gold underline underline-offset-2 hover:opacity-70"
               >
                 Create an account

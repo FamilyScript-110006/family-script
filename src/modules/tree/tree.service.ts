@@ -106,18 +106,40 @@ function getEmailDeliveryDiagnostics(error: unknown) {
   const firstProviderError =
     Array.isArray(nestedErrors) && isRecord(nestedErrors[0]) ? nestedErrors[0] : null;
 
+  const cause = isRecord(errorRecord?.cause) ? errorRecord.cause : null;
+  const details = providerError?.details;
+  const detail = Array.isArray(details) ? details.find(item => isRecord(item) && typeof item.reason === "string") : null;
+  const reason = detail?.reason ?? firstProviderError?.reason;
+  const code = cause?.code ?? errorRecord?.code;
+  const status = response?.status ?? errorRecord?.status;
+
+  // Never log the Google request, OAuth credentials, raw message or recipient.
   return {
     errorType: error instanceof Error ? error.name : "UnknownError",
-    ...(typeof errorRecord?.code === "string" ? { code: errorRecord.code } : {}),
-    ...(typeof response?.status === "number" ? { status: response.status } : {}),
+    ...(typeof code === "string" ? { code } : {}),
+    ...(typeof status === "number" ? { status } : {}),
     ...(typeof data?.error === "string" ? { providerCode: data.error } : {}),
     ...(typeof providerError?.status === "string"
       ? { providerStatus: providerError.status }
       : {}),
-    ...(typeof firstProviderError?.reason === "string"
-      ? { providerReason: firstProviderError.reason }
-      : {}),
+    ...(typeof reason === "string" ? { providerReason: reason } : {}),
   };
+}
+
+function deliveryAdvice(info: ReturnType<typeof getEmailDeliveryDiagnostics>) {
+  if (info.providerCode === "invalid_grant" || info.providerCode === "invalid_client" || info.status === 401)
+    return "Google rejected the sender credentials. An administrator needs to reconnect Gmail.";
+  if (info.providerReason === "SERVICE_DISABLED" || info.providerReason === "accessNotConfigured")
+    return "The Gmail API is disabled for the configured Google project.";
+  if (info.status === 429 || /limit|quota/i.test(info.providerReason ?? ""))
+    return "Gmail's sending limit was reached. Please retry later.";
+  if (info.status === 403)
+    return "Google denied access to send email. An administrator needs to check Gmail permissions.";
+  if (info.status === 400)
+    return "Gmail rejected the message. Check the recipient address before retrying.";
+  if (info.status || info.code || info.errorType === "GaxiosError")
+    return "Delivery could not be confirmed. Check your inbox before retrying.";
+  return "Email delivery failed. Please retry or contact support.";
 }
 
 function normalizedNodeNames(node: Pick<TreeNode, "displayName" | "firstName" | "middleName" | "lastName">) {
@@ -1101,7 +1123,7 @@ export class TreeService {
   private async sendContributorInvitationEmail(
     invitation: Invitation,
     treeName: string,
-    inviterName: string,
+    inviter: {name:string;username:string|null;email:string},
     invitationUrl?: string,
   ) {
     if (!invitation.email) {
@@ -1111,7 +1133,8 @@ export class TreeService {
     try {
       await sendTreeInvitationEmail({
         email: invitation.email,
-        inviterName,
+        inviterName: invitationSender(inviter),
+        inviterEmail: inviter.email,
         treeName,
         role: invitation.role,
         kind: invitation.kind,
@@ -1119,16 +1142,14 @@ export class TreeService {
         expiresAt: invitation.expiresAt,
       });
     } catch (error) {
-      console.error("[tree.invitation] Email delivery failed.", {
-        invitationId: invitation.id,
-        ...getEmailDeliveryDiagnostics(error),
-      });
-      throw new InvitationEmailDeliveryError(
-        invitation.id,
-        invitation.kind === InvitationKind.NODE_LINK
-          ? "The profile link request is saved in the invitee's dashboard, but its email notification could not be delivered."
-          : undefined,
-      );
+      const info = getEmailDeliveryDiagnostics(error);
+      console.error("[tree.invitation] Email delivery failed. " + JSON.stringify({
+        invitationId: invitation.id, ...info,
+      }));
+      const saved = invitation.kind === InvitationKind.NODE_LINK
+        ? "The profile link request is saved in the invitee's dashboard."
+        : "The invitation is saved.";
+      throw new InvitationEmailDeliveryError(invitation.id, saved + " " + deliveryAdvice(info));
     }
   }
 
@@ -1207,7 +1228,7 @@ export class TreeService {
     await this.sendContributorInvitationEmail(
       invitation,
       tree.name,
-      invitationSender(inviter),
+      inviter,
       invitationUrl,
     );
 
@@ -1293,7 +1314,7 @@ export class TreeService {
     await this.sendContributorInvitationEmail(
       invitation,
       tree.name,
-      invitationSender(inviter),
+      inviter,
     );
 
     return invitation;
@@ -1357,7 +1378,7 @@ export class TreeService {
     await this.sendContributorInvitationEmail(
       invitation,
       tree.name,
-      invitationSender(inviter),
+      inviter,
       invitationUrl,
     );
 
@@ -1390,7 +1411,7 @@ export class TreeService {
     await this.sendContributorInvitationEmail(
       invitation,
       tree.name,
-      invitationSender(inviter),
+      inviter,
       this.getInvitationUrl(invitation.token),
     );
     return invitation;

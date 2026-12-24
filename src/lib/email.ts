@@ -2,6 +2,7 @@
 import { google } from "googleapis";
 import { randomUUID } from "node:crypto";
 
+import { ownTreePath } from "@/lib/auth/return-path";
 import { env } from "@/config/env";
 
 type PasswordResetEmailInput = {
@@ -12,6 +13,7 @@ type PasswordResetEmailInput = {
 type TreeInvitationEmailInput = {
   email: string;
   inviterName: string;
+  inviterEmail: string;
   treeName: string;
   role: string;
   kind?: "TREE_MEMBER" | "NODE_LINK";
@@ -332,29 +334,33 @@ export async function sendPasswordResetEmail(input: PasswordResetEmailInput) {
 
 function buildTreeInvitationMessage(input: TreeInvitationEmailInput) {
   const isNodeLink = input.kind === "NODE_LINK";
-  const role = input.role.toLowerCase();
+  const role = input.role === "EDITOR" ? "Memory Keeper" : input.role[0] + input.role.slice(1).toLowerCase();
   const expiry = input.expiresAt.toLocaleDateString("en-US", {
     dateStyle: "long",
     timeZone: "UTC",
   });
-  const safeInviterName = escapeHtml(input.inviterName);
+  const sender = isNodeLink ? input.inviterName : `${input.inviterName} - ${input.inviterEmail}`;
+  const safeInviterName = escapeHtml(sender);
+  const ownUrl = new URL(ownTreePath, input.invitationUrl).href;
   const safeTreeName = escapeHtml(input.treeName);
   const safeRole = escapeHtml(role);
   const safeInvitationUrl = escapeHtml(input.invitationUrl);
+  const instructions = "Sign in or register with your email address, then accept the invitation to view the tree. You can also find it under the notification bell in your dashboard.";
+  const ownTreeMessage = "You are encouraged to create your own tree with us.";
 
   const text = [
     isNodeLink
       ? `${input.inviterName} invited you to link your profile to a FamilyScript tree`
-      : `${input.inviterName} invited you to join a FamilyScript tree`,
+      : `You have an invitation from ${sender} to view their family tree.`,
     "",
     isNodeLink
       ? `${input.inviterName} invited you to appear as a person in "${input.treeName}". Review the request and choose whether to share your tree, what access to grant, and who can see it.`
-      : `${input.inviterName} invited you to collaborate on "${input.treeName}" as a ${role}.`,
-    isNodeLink
-      ? "Sign in to FamilyScript to review the request and choose whether to approve it."
-      : "Sign in to FamilyScript to review and accept this invitation.",
+      : `Tree: ${input.treeName} | Access: ${role}`,
+    ...(isNodeLink ? ["Sign in to FamilyScript to review the request and choose whether to approve it."] : []),
     "",
+    isNodeLink ? 'Review invitation' : 'View tree',
     input.invitationUrl,
+    ...(isNodeLink ? [] : ["", instructions, "", "Create my own tree", ownUrl, ownTreeMessage]),
     "",
     `This invitation expires on ${expiry}.`,
     "If you do not recognize this invitation, you can ignore this email.",
@@ -363,16 +369,21 @@ function buildTreeInvitationMessage(input: TreeInvitationEmailInput) {
   const html = `
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>
+<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>FamilyScript Invitation</title></head>
 <body style="margin:0;padding:32px 16px;background:#F7F4ED;font-family:Arial,Helvetica,sans-serif;color:#30271F;">
-  <main style="max-width:560px;margin:0 auto;padding:36px 32px;background:#FFFEFA;border:1px solid #DED3BC;">
+  <main style="max-width:560px;margin:0 auto;padding:36px 32px;background:#FFFEFA;border:1px solid #DED3BC;border-top:6px solid #540625;border-radius:16px;">
     <p style="margin:0 0 12px;color:#8F2548;font-size:12px;letter-spacing:2px;text-transform:uppercase;">FamilyScript invitation</p>
-    <h1 style="margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:400;">${isNodeLink ? "Review a profile link request" : "You’re invited to collaborate"}</h1>
-    <p style="font-size:16px;line-height:1.6;"><strong>${safeInviterName}</strong> ${isNodeLink ? `invited you to appear in <strong>${safeTreeName}</strong>.` : `invited you to join <strong>${safeTreeName}</strong> as a ${safeRole}.`}</p>
-    <p style="font-size:14px;line-height:1.6;">${isNodeLink ? "Review the request and choose whether to share your tree, what access to grant, and who may see it. Nothing is shared until you approve." : "Sign in to review and accept the invitation. Accepting grants access to this tree; it does not merge or copy tree data."}</p>
+    <h1 style="margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:400;">${isNodeLink ? "Review a profile link request" : "Your family tree invitation"}</h1>
+    <p style="font-size:16px;line-height:1.6;"><strong>${safeInviterName}</strong> ${isNodeLink ? `invited you to appear in <strong>${safeTreeName}</strong>.` : `invited you to view <strong>${safeTreeName}</strong>.<br/>Your access: <strong>${safeRole}</strong>.`}</p>
+    ${isNodeLink ? '<p style="font-size:14px;line-height:1.6;">Review the request and choose whether to share your tree, what access to grant, and who may see it. Nothing is shared until you approve.</p>' : ""}
     <p style="margin:28px 0;">
-      <a href="${safeInvitationUrl}" style="display:inline-block;padding:13px 22px;background:#6F1738;color:#fff;text-decoration:none;">Review invitation</a>
+      <a href="${safeInvitationUrl}" style="display:inline-block;padding:13px 22px;background:#6F1738;color:#fff;border-radius:28px;text-decoration:none;">${isNodeLink ? "Review invitation" : "View tree"}</a>
     </p>
+    ${isNodeLink ? "" : `<p style="font-size:14px;line-height:1.6;">${instructions}</p>
+    <div style="border-top:1px solid #e4d9ca;padding:20px 0;">
+      <a href="${escapeHtml(ownUrl)}" style="color:#6F1738;font-size:16px;font-weight:bold;">Create my own tree</a>
+      <p style="font-size:14px;color:#624d51;">${ownTreeMessage}</p>
+    </div>`}
     <p style="font-size:12px;line-height:1.6;color:#73695E;">This invitation expires on ${escapeHtml(expiry)}. If you don’t recognize it, you can ignore this email.</p>
   </main>
 </body>

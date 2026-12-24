@@ -166,9 +166,9 @@ export default function AcceptTreeInvitation({ token }: { token: string }) {
     <main className="flex min-h-screen items-center justify-center bg-[#180a12] px-5 text-soft-ivory">
       <section className="w-full max-w-lg rounded-2xl border border-white/10 bg-[#24101b] p-8 shadow-2xl sm:p-10">
         <p className="text-xs uppercase tracking-[0.24em] text-[#c48a9c]">FamilyScript invitation</p>
-        <h1 className="mt-4 font-serif text-3xl">Join a family tree</h1>
+        <h1 className="mt-4 font-serif text-3xl">{details?.treeName ?? "Family tree invitation"}</h1>
         <p className="mt-4 text-sm leading-6 text-soft-ivory/75">
-          Join this tree, then choose whether to connect it to your own family tree.
+          {details && (isNodeLink ? details.invitedByName + " wants to link your profile." : details.invitedByName + " invited you to view their family tree. You can choose whether to connect it to yours after joining.")}
         </p>
 
         {error && (
@@ -193,7 +193,7 @@ export default function AcceptTreeInvitation({ token }: { token: string }) {
               disabled={!canAccept}
               className="rounded-lg bg-[#721b3c] px-5 py-3 text-sm font-medium text-white transition hover:bg-[#8a244b] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {submitting ? "Processing…" : isNodeLink ? "Approve and link profile" : "Accept invitation"}
+              {submitting ? "Processing…" : isNodeLink ? "Approve and link profile" : "Accept & view tree"}
             </button>
           </div>
         )}

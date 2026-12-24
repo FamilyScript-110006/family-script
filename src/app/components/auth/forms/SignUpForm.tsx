@@ -1,4 +1,5 @@
 "use client";
+import { withReturnPath } from "@/lib/auth/return-path";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -97,7 +98,7 @@ function PasswordField({
   );
 }
 
-export default function SignUpForm() {
+export default function SignUpForm({callbackURL="/candidate-dashboard"}:{callbackURL?:string}) {
   const router = useRouter();
   const [values, setValues] = useState({
     name: "",
@@ -196,7 +197,7 @@ export default function SignUpForm() {
       }
 
       router.push(
-        `/verify-email/code?email=${encodeURIComponent(email)}&sent=1`,
+        withReturnPath(`/verify-email/code?email=${encodeURIComponent(email)}&sent=1`,callbackURL),
       );
     } catch (error) {
       if (process.env.NODE_ENV === "development") {
@@ -235,7 +236,7 @@ export default function SignUpForm() {
 
       const result = await authClient.signIn.social({
         provider,
-        callbackURL: "/candidate-dashboard",
+        callbackURL,
       });
 
       if (result.error) {
@@ -295,7 +296,7 @@ export default function SignUpForm() {
       </p>
       <p className="futura-light  text-center text-[14px] text-antique-gold">
         <Link
-          href="/sign-in"
+          href={withReturnPath("/sign-in",callbackURL)}
           className="underline underline-offset-2 transition-opacity hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-antique-gold"
         >
           Already have an account? Log in
@@ -343,7 +344,7 @@ export default function SignUpForm() {
           {errors.email}{" "}
           {existingAccount && (
             <Link
-              href="/sign-in"
+              href={withReturnPath("/sign-in",callbackURL)}
               className="underline underline-offset-2 hover:opacity-70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-antique-gold"
             >
               Log in instead.
