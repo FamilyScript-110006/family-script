@@ -74,6 +74,7 @@ type Props = {
   person: Person;
   node: ApiNode | null;
   isLocalTreeOwner: boolean;
+  readOnly: boolean;
   model: TreeModel;
   rels: ApiRelationship[];
   supportsDerivedRelationships: boolean;
@@ -98,6 +99,7 @@ export default function ProfilePanel({
   person,
   node,
   isLocalTreeOwner,
+  readOnly,
   model,
   rels,
   supportsDerivedRelationships,
@@ -470,7 +472,7 @@ export default function ProfilePanel({
   }, [escapeEnabled, expanded, requestClose, onToggleExpanded, crop]);
 
   const { canReview: canReviewSuggestions, canSuggest: canSuggestChanges } =
-    resolveProfileAccess(isLocalTreeOwner, suggestionAccess);
+    readOnly ? { canReview: false, canSuggest: false } : resolveProfileAccess(isLocalTreeOwner, suggestionAccess);
   const canChangeProfile = canReviewSuggestions || canSuggestChanges;
   const availableTabs = canChangeProfile ? TABS : TABS.filter((item) => item.id !== "suggestions");
   const activeTab = tab === "suggestions" && !canChangeProfile ? "overview" : tab;
@@ -549,6 +551,7 @@ export default function ProfilePanel({
     rels,
     profile,
     canEdit: canChangeProfile,
+    readOnly,
     onRetryProfile,
     onEdit: () => {
       setEditing(true);
@@ -620,8 +623,8 @@ export default function ProfilePanel({
       aria-labelledby={titleId}
       className={`fs-panel-in absolute right-0 top-0 z-[2102] flex h-full flex-col overflow-hidden border-l border-white/10 text-soft-ivory shadow-[-24px_0_60px_rgba(0,0,0,0.45)] backdrop-blur-xl outline-none transition-[width] duration-300 motion-reduce:transition-none ${
         expanded
-          ? "w-screen bg-[#1a0912] md:grid md:w-[calc(100vw-72px)] md:grid-cols-[38%_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)]"
-          : "w-[min(560px,100vw)] bg-[#1a0912]/95"
+          ? "w-full bg-[#1a0912] md:grid md:w-[calc(100vw-72px)] md:grid-cols-[38%_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)]"
+          : "w-[min(560px,100%)] bg-[#1a0912]/95"
       }`}
     >
       <button

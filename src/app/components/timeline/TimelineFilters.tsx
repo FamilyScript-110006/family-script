@@ -23,26 +23,10 @@ export function ScopeFilter({
   hasLinkedNode: boolean;
 }) {
   return (
-    <div role="group" aria-label="Whose events" className={group}>
-      {SCOPES.map((scope) => {
-        const disabled = scope.personal && !hasLinkedNode;
-        return (
-          <button
-            key={scope.id}
-            type="button"
-            disabled={disabled}
-            aria-pressed={value === scope.id}
-            title={disabled ? "Link yourself to a person in the tree to use this" : undefined}
-            onClick={() => onChange(scope.id)}
-            className={`${pill} ${
-              value === scope.id ? "bg-white/12 text-white" : "text-soft-ivory/65 hover:text-white"
-            } disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:text-soft-ivory/65`}
-          >
-            {scope.label}
-          </button>
-        );
-      })}
-    </div>
+    <select aria-label="Whose events" value={value} onChange={e=>onChange(e.target.value as TimelineScope)}
+      className="max-w-28 rounded-full border border-white/15 bg-[#301923] px-2 py-2 text-xs text-soft-ivory">
+      {SCOPES.map(scope=><option key={scope.id} value={scope.id} disabled={scope.personal && !hasLinkedNode}>{scope.label}</option>)}
+    </select>
   );
 }
 

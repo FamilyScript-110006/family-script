@@ -1,27 +1,204 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { FiCheckCircle, FiXCircle } from "react-icons/fi";
 
-import { dateInputToIso, toDateInputValue, type DatePrecision } from "@/lib/tree/profile-utils";
+import {
+  dateInputToIso,
+  toDateInputValue,
+  type DatePrecision,
+} from "@/lib/tree/profile-utils";
 import {
   correctDerivedEvent,
-  deleteCustomEvent,
+  updateMemory,
   derivedEditsPlace,
   saveCustomEvent,
   uploadEventPhoto,
   type StoredEvent,
 } from "@/lib/tree/timeline-event-api";
-import type { TimelineCategory, TimelineEventDto } from "@/lib/tree/timeline-events";
+import type {
+  TimelineCategory,
+  TimelineEventDto,
+} from "@/lib/tree/timeline-events";
 import type { ApiRelationship } from "@/lib/tree/types";
 
 export type TimelinePerson = { id: string; name: string };
 
 const CATEGORIES: Array<{ value: TimelineCategory; label: string }> = [
-  { value: "MILESTONE", label: "Life event" }, { value: "BIRTH", label: "Birth" }, { value: "MARRIAGE", label: "Marriage" },
-  { value: "MIGRATION", label: "Migration" }, { value: "EDUCATION", label: "Education" }, { value: "CAREER", label: "Career" },
-  { value: "LOSS", label: "Loss" }, { value: "OTHER", label: "Other" },
+  { value: "MILESTONE", label: "Life event" },
+  { value: "BIRTH", label: "Birth" },
+  { value: "MARRIAGE", label: "Marriage" },
+  { value: "MIGRATION", label: "Migration" },
+  { value: "EDUCATION", label: "Education" },
+  { value: "CAREER", label: "Career" },
+  { value: "LOSS", label: "Loss" },
+  { value: "OTHER", label: "Other" },
 ];
 const MAX_PHOTOS = 5;
+
+const memoryField =
+  "mt-1.5 block h-12 w-full min-w-0 rounded-[10px] border border-[#65223c] bg-[#312029] px-4 text-lg text-[#fff8f4] outline-none placeholder:text-white/45 focus:border-[#dc83a4]";
+
+function MemoryEditor({
+  treeId,
+  event,
+  onSaved,
+  onClose,
+}: {
+  treeId: string;
+  event: TimelineEventDto;
+  onSaved: () => void | Promise<void>;
+  onClose: (message?: string) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const parts = toDateInputValue(event.eventDate, event.datePrecision).split(
+    "-",
+  );
+
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const data = new FormData(e.currentTarget);
+    const value = (key: string) => String(data.get(key) ?? "").trim();
+    const year = value("Year"),
+      month = value("Month"),
+      day = value("Date");
+    if (day && !month) return setError("Add a month before entering the day.");
+    const datePrecision = day ? "DAY" : month ? "MONTH" : "YEAR";
+    const eventDate = dateInputToIso(
+      [year, month, day].filter(Boolean).join("-"),
+      datePrecision,
+    );
+    if (!eventDate || Number(year) < 1000 || Number(year) > 2100)
+      return setError("Enter a valid date with a year between 1000 and 2100.");
+    if (!value("title")) return setError("Enter an event title.");
+    setBusy(true);
+    setError("");
+    try {
+      await updateMemory(treeId, event, {
+        eventDate,
+        datePrecision,
+        category: value("category") as TimelineCategory,
+        title: value("title"),
+        description: value("description"),
+      });
+      await onSaved();
+      onClose("Changes saved.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Couldn’t save this memory.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      aria-label="Edit memory"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") e.stopPropagation();
+      }}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+      className="fixed inset-0 m-auto max-h-[92dvh] w-[min(460px,94vw)] overflow-y-auto rounded-2xl border border-white/10 bg-[#1e0d16] text-[#d3c4cb] shadow-2xl backdrop:bg-black/65"
+    >
+      <form
+        onSubmit={submit}
+        className="futura-light space-y-2.5 p-5 text-base sm:p-6"
+      >
+        <div className="grid grid-cols-3 gap-3 sm:gap-5">
+          {["Year", "Month", "Date"].map((label, i) => (
+            <label key={label} className="min-w-0">
+              {label}
+              <input
+                name={label}
+                inputMode="numeric"
+                required={i === 0}
+                placeholder="Add"
+                pattern={i === 0 ? "[0-9]{4}" : "[0-9]{1,2}"}
+                maxLength={i === 0 ? 4 : 2}
+                defaultValue={parts[i] ?? ""}
+                className={memoryField}
+              />
+            </label>
+          ))}
+        </div>
+        <label className="block">
+          Event Type
+          <select
+            name="category"
+            defaultValue={event.category}
+            className={`${memoryField} uppercase`}
+          >
+            {CATEGORIES.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block">
+          Event Title
+          <input
+            required
+            maxLength={255}
+            name="title"
+            defaultValue={event.title}
+            className={memoryField}
+          />
+        </label>
+        <label className="block">
+          Event Description
+          <textarea
+            rows={1}
+            maxLength={10000}
+            name="description"
+            defaultValue={event.description ?? ""}
+            className={`${memoryField} min-h-12 resize-y py-3 text-base`}
+          />
+        </label>
+        {error && (
+          <p role="alert" className="text-sm text-red-200">
+            {error}
+          </p>
+        )}
+        <div className="futura-medium flex items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onClose()}
+            className="flex items-center gap-2 py-3 text-white/65 hover:text-white"
+          >
+            Cancel <FiXCircle aria-hidden size={21} />
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="flex items-center gap-2 rounded-full bg-[#580627] px-4 py-3 text-white hover:bg-[#771139] disabled:opacity-60 sm:px-6"
+          >
+            {busy ? "Saving…" : "Save changes"}{" "}
+            <FiCheckCircle aria-hidden size={21} />
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
 
 /** Where a derived event's date is kept, in words the person will recognise. */
 function sourceNote(source: TimelineEventDto["source"], relationshipBacked: boolean): string {
@@ -38,7 +215,7 @@ const select = "mt-1 w-full rounded-xl border border-white/15 bg-[#42172a] px-3 
  * Add / edit dialog shared by the family-wide and the individual timelines.
  *
  * - `event` null: a new custom event.
- * - `event` custom: edit (or delete) it.
+ * - `event` custom: edit its date, type, title and description.
  * - `event` derived: only its date (and place, for birth/death) can be corrected, and it is
  *   corrected at its source. No custom event is created, so nothing is duplicated.
  *
@@ -64,6 +241,14 @@ export default function TimelineEventDialog({
   onSaved: () => void | Promise<void>;
   onClose: (message?: string) => void;
 }) {
+  if (event && !event.isDerived) {
+    return <MemoryEditor key={event.id} treeId={treeId} event={event} onSaved={onSaved} onClose={onClose} />;
+  }
+
+  return <EventForm {...{treeId,event,people,lockedPersonId,rels,onSaved,onClose}} />;
+}
+
+function EventForm({treeId,event,people,lockedPersonId,rels,onSaved,onClose}: Parameters<typeof TimelineEventDialog>[0]) {
   const derived = Boolean(event?.isDerived);
   const [title, setTitle] = useState(event?.title ?? "");
   const [description, setDescription] = useState(event?.description ?? "");
@@ -90,7 +275,7 @@ export default function TimelineEventDialog({
     onClose(savedWithoutPhoto ? (event ? "Changes saved, without the photograph." : "Event added, without its photograph.") : undefined);
   };
   const closeRef = useRef(close);
-  closeRef.current = close;
+  useEffect(() => { closeRef.current = close; });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeRef.current(); };
     window.addEventListener("keydown", onKey);
@@ -136,17 +321,6 @@ export default function TimelineEventDialog({
       onClose(event || savedWithoutPhoto ? "Event updated." : "Event added.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn’t save this event.");
-    } finally { setBusy(false); }
-  };
-
-  const remove = async () => {
-    if (!event || derived || busy || !window.confirm(`Delete “${event.title}” from the timeline?`)) return;
-    setBusy(true); setError(null);
-    try {
-      await deleteCustomEvent(treeId, event, lockedPersonId);
-      await onSaved(); onClose("Event deleted.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn’t delete this event.");
     } finally { setBusy(false); }
   };
 
@@ -226,8 +400,7 @@ export default function TimelineEventDialog({
         </div>
 
         {error && <p role="alert" className="mt-3 text-sm text-red-200">{error}</p>}
-        <div className="mt-5 flex items-center justify-between gap-2">
-          <div>{event && !derived && <button type="button" disabled={busy} onClick={() => void remove()} className="rounded-full px-4 py-2 text-sm text-red-200/90 hover:bg-red-950/30 disabled:opacity-50">Delete</button>}</div>
+        <div className="mt-5 flex items-center justify-end gap-2">
           <div className="flex gap-2">
             <button type="button" onClick={close} disabled={busy} className="rounded-full px-4 py-2 text-sm text-soft-ivory/70 hover:bg-white/10">Cancel</button>
             <button disabled={busy || (!derived && ids.length === 0)} type="submit" className="rounded-full bg-[#700d38] px-5 py-2 text-sm text-white transition hover:bg-[#861648] disabled:opacity-50">{submitLabel}</button>

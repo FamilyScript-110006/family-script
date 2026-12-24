@@ -1,0 +1,353 @@
+.card,
+.timeline {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #edc0b337;
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 50% 48%, #7d3f374d, transparent 68%),
+    linear-gradient(140deg, #461523, #2d0e1c);
+  padding: 20px;
+  color: #fff4e8;
+  transition:
+    transform 0.35s,
+    border-color 0.35s,
+    box-shadow 0.35s;
+}
+.card:nth-child(2) {
+  background:
+    radial-gradient(ellipse, #89405855, transparent 70%),
+    linear-gradient(140deg, #50172f, #320f22);
+}
+.card:nth-child(3) {
+  background:
+    radial-gradient(ellipse, #76416b55, transparent 70%),
+    linear-gradient(140deg, #39132c, #270e21);
+}
+:is(.card, .timeline):is(:hover, :focus-visible, :active) {
+  border-color: #eec58baa;
+  transform: translateY(-4px);
+  box-shadow: 0 14px 34px #12020a55;
+}
+.heading,
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.heading h2 {
+  font:
+    normal 26px Georgia,
+    serif;
+}
+.heading svg {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border: 1px solid #fff3;
+  border-radius: 50%;
+  transition: 0.4s;
+}
+:is(.card, .timeline):is(:hover, :focus-visible, :active) .heading svg {
+  background: #ffe2b9;
+  color: #421629;
+  transform: rotate(45deg);
+}
+.caption {
+  margin-top: auto;
+  flex-wrap: wrap;
+  border-top: 1px solid #ffead524;
+  padding-top: 15px;
+  font-size: 14px;
+  color: #efdadb;
+}
+.caption span {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #f4cf95;
+}
+.stage {
+  display: grid;
+  place-items: center;
+  height: clamp(204px, 17vw, 260px);
+  color: #efce94;
+  container-type: inline-size;
+  perspective: 800px;
+}
+.tree {
+  width: 96%;
+  height: 95%;
+  transform-origin: 50% 92%;
+  transition: transform 0.7s;
+  transform: scale(0.9);
+  animation: grow 1s both;
+}
+.twigs,
+.leaf,
+.bud {
+  transform-box: fill-box;
+  transform-origin: right bottom;
+  transition: transform 0.65s cubic-bezier(0.2, 0.8, 0.2, 1.25);
+}
+.twigs {
+  transform: scale(0.73);
+}
+.leaf {
+  transform-origin: center bottom;
+  transform: scale(0.55);
+}
+.bud {
+  transform-origin: center;
+}
+.card:is(:hover, :focus-visible, :active) :is(.tree, .twigs, .leaf) {
+  transform: scale(1);
+}
+.card:is(:hover, :focus-visible, :active) .leaf {
+  transition-delay: 0.18s;
+}
+.card:is(:hover, :focus-visible, :active) .bud {
+  transform: scale(1.15);
+}
+@keyframes grow {
+  from {
+    opacity: 0;
+    scale: 0.25 0.08;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+.journal,
+.editions {
+  width: min(40cqw, 115px);
+  aspect-ratio: 0.76;
+  position: relative;
+  font:
+    italic min(6cqw, 18px) Georgia,
+    serif;
+  transform-style: preserve-3d;
+}
+.journal {
+  transform: rotate(-9deg);
+  transition: transform 0.85s;
+}
+.paper,
+.flip,
+.inside,
+.cover,
+.volume {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px 9px 9px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9%;
+  backface-visibility: hidden;
+}
+.paper,
+.inside {
+  color: #68243b;
+  background: linear-gradient(90deg, #ddc29e, #fff4d9 18%, #f6e2c4);
+  box-shadow:
+    0 3px #b99879,
+    0 5px #efdbbd,
+    0 12px 18px #17041380;
+  font-size: 0.82em;
+}
+.paper i,
+.inside i {
+  width: 70%;
+  height: 44%;
+  background: repeating-linear-gradient(#874b4155 0 1px, transparent 1px 9px);
+}
+.flip {
+  transform-origin: left;
+  transform-style: preserve-3d;
+  backface-visibility: visible;
+  transform: rotateY(-14deg);
+  transition: transform 0.9s cubic-bezier(0.22, 0.64, 0.25, 1);
+}
+.inside {
+  transform: rotateY(180deg);
+  background: linear-gradient(90deg, #f6e2c4, #fff4d9 82%, #d2b390);
+  border-radius: 9px 4px 4px 9px;
+}
+.cover,
+.volume {
+  background: linear-gradient(110deg, #ab4560, #651632);
+  box-shadow:
+    inset 7px 0 3px #26061550,
+    inset 0 0 0 1px #fff3;
+  color: #ffe1a4;
+}
+.cover:before,
+.volume:before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border: 1px solid currentColor;
+  opacity: 0.62;
+  border-radius: 2px;
+}
+.card:is(:hover, :focus-visible, :active) .journal {
+  transform: translateX(50%) rotate(0);
+}
+.card:is(:hover, :focus-visible, :active) .flip {
+  transform: rotateY(-177deg);
+}
+.editions {
+  width: min(34cqw, 103px);
+}
+.volume {
+  box-shadow:
+    inset 7px 0 3px #26061555,
+    0 3px #dcc394,
+    0 13px 18px #10030c66;
+  transform-origin: center 90%;
+  transition: transform 0.65s cubic-bezier(0.2, 0.8, 0.2, 1.14);
+}
+.volume small {
+  font: normal 0.42em Georgia;
+  letter-spacing: 0.16em;
+}
+.volume:first-child {
+  background: #834455;
+  transform: rotate(-13deg);
+}
+.volume:nth-child(2) {
+  background: #414257;
+  transform: rotate(13deg);
+}
+.volume:nth-child(3) {
+  background: linear-gradient(120deg, #fff2ce, #d4a56f);
+  color: #642237;
+}
+.card:is(:hover, :focus-visible, :active) .volume:first-child {
+  transform: translateX(-37%) rotate(-25deg);
+}
+.card:is(:hover, :focus-visible, :active) .volume:nth-child(2) {
+  transform: translateX(37%) rotate(25deg);
+}
+.card:is(:hover, :focus-visible, :active) .volume:nth-child(3) {
+  transform: translateY(-9%);
+}
+.editions b {
+  position: absolute;
+  left: -48%;
+  top: 12%;
+  transition: 0.7s;
+  opacity: 0.65;
+}
+.editions b:nth-last-child(2) {
+  left: 134%;
+  top: 0;
+}
+.editions b:last-child {
+  left: 144%;
+  top: 65%;
+}
+.card:is(:hover, :focus-visible, :active) b {
+  opacity: 1;
+  transform: translateY(-16px) rotate(90deg) scale(1.5);
+}
+.timeline {
+  margin-top: 20px;
+  background: linear-gradient(110deg, #421322, #311020);
+}
+.track {
+  display: flex;
+  position: relative;
+  margin-top: 12px;
+}
+.track:before,
+.track:after {
+  content: "";
+  position: absolute;
+  top: 37px;
+  height: 1px;
+  inset-inline: 0;
+  background: #ffe4b642;
+}
+.track:after {
+  transform-origin: left;
+  background: #e8bb81;
+  transform: scaleX(0);
+  transition: transform 1s;
+}
+.timeline:is(:hover, :focus-visible, :active) .track:after {
+  transform: scaleX(1);
+}
+.year {
+  flex: 1;
+  text-align: center;
+  position: relative;
+  color: #e7cdd3;
+  font-size: 13px;
+}
+.year:before {
+  content: "";
+  position: absolute;
+  top: 34px;
+  left: 50%;
+  background: #ffd698;
+  width: 7px;
+  height: 7px;
+  rotate: 45deg;
+  translate: -50%;
+  transition: 0.35s;
+}
+.ticks {
+  display: flex;
+  justify-content: space-around;
+  align-items: end;
+  height: 29px;
+  margin-bottom: 22px;
+}
+.ticks i {
+  background: #e4b59966;
+  width: 1px;
+  transform-origin: bottom;
+  transition: 0.35s;
+}
+.year:is(:hover, :active) .ticks i,
+.timeline:focus-visible .ticks i {
+  transform: scaleY(1.5);
+  background: #ffddac;
+}
+.year:is(:hover, :active):before {
+  scale: 1.6;
+  box-shadow: 0 0 14px #ffcd88;
+}
+.year:is(:hover, :active) {
+  color: #ffda98;
+}
+@media (max-width: 1100px) {
+  .card,
+  .timeline {
+    padding: 15px;
+  }
+  .caption {
+    flex-direction: column;
+    align-items: start;
+  }
+  .year {
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .timeline,
+  .card *,
+  .timeline *,
+  .year:before,
+  .track:after {
+    animation: none;
+    transition: none;
+  }
+}

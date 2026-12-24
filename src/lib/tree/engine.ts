@@ -78,6 +78,7 @@ type NodeView = {
 };
 
 export type EngineHandlers = {
+  readOnly?: boolean;
   onSelect?: (id: string | null) => void;
   onAddPerson?: (connectedId: string) => void;
   onHover?: (id: string | null, x: number, y: number) => void;
@@ -105,7 +106,7 @@ export class TreeEngine {
   private ready = false;
   private destroyed = false;
 
-  private pan: { sx: number; sy: number; wx: number; wy: number } | null = null;
+  private pan: { sx: number; sy: number; wx: number; wy: number; personId?: string } | null = null;
   private drag: DragState | null = null;
   private tweensX = new Map<string, Tween>();
   private tweensY = new Map<string, Tween>();
@@ -181,7 +182,7 @@ export class TreeEngine {
 
     this.buildGutter();
     this.model.people.forEach((p) => this.createNode(p));
-    this.model.people.forEach((p) => this.createAddHandle(p));
+    if (!this.handlers.readOnly) this.model.people.forEach((p) => this.createAddHandle(p));
     this.drawAddHandles();
     if (!this.offsetsStillValid() && this.savedOffsets && Object.keys(this.savedOffsets).length) {
       this.savedOffsets = undefined;
@@ -219,7 +220,7 @@ export class TreeEngine {
       } else if (this.pan) {
         const moved =
           Math.abs(this.world.x - this.pan.wx) + Math.abs(this.world.y - this.pan.wy) > 3;
-        if (!moved) this.select(null);
+        if (!moved) this.select(this.pan.personId ?? null);
       }
       this.drag = null;
       this.pan = null;
@@ -361,6 +362,10 @@ export class TreeEngine {
     });
     box.on("pointerdown", (e) => {
       e.stopPropagation();
+      if (this.handlers.readOnly) {
+        this.pan = { sx: e.global.x, sy: e.global.y, wx: this.world.x, wy: this.world.y, personId: p.id };
+        return;
+      }
       const w = this.world.toLocal(e.global);
       this.tweensX.delete(p.id);
       this.tweensY.delete(p.id);

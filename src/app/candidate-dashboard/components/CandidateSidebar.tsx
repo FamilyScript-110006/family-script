@@ -4,12 +4,16 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { FiClock, FiGitBranch, FiHome } from "react-icons/fi";
+import { LuBookOpen, LuSparkles } from "react-icons/lu";
 import { useCandidateNavigation } from "./CandidateNavigationProvider";
+import styles from "./MobileNavigation.module.css";
 
-const navigation = [
+export const navigation = [
   { label: "Home", href: "/candidate-dashboard", icon: FiHome },
   { label: "Tree", href: "/tree", icon: FiGitBranch },
   { label: "Timeline", href: "/timeline", icon: FiClock },
+  { label: "Script", href: "/candidate-dashboard/script", icon: LuBookOpen },
+  { label: "Publish", href: "/candidate-dashboard/publish", icon: LuSparkles },
 ];
 
 export default function CandidateSidebar() {
@@ -20,7 +24,7 @@ export default function CandidateSidebar() {
     <aside
       onMouseEnter={() => setCollapsed(false)}
       onMouseLeave={() => setCollapsed(true)}
-      className={`fixed inset-y-0 left-0 z-[1000] flex flex-col bg-[#4a1023] text-white transition-[width] duration-300 max-sm:w-[72px] ${
+      className={`${styles.desktop} fixed inset-y-0 left-0 z-[1000] flex flex-col bg-[#4a1023] text-white transition-[width] duration-300 max-sm:w-[72px] ${
         collapsed ? "w-[72px]" : "w-[248px] max-lg:w-[72px]"
       }`}
     >
@@ -53,10 +57,7 @@ export default function CandidateSidebar() {
         aria-label="Candidate dashboard"
       >
         {navigation.map(({ label, href, icon: Icon }) => {
-          const active =
-            (label === "Home" && pathname === "/candidate-dashboard") ||
-            (label === "Tree" && pathname.startsWith("/tree")) ||
-            (label === "Timeline" && pathname.startsWith("/timeline"));
+          const active = pathname === href || (label !== "Home" && pathname.startsWith(href + "/"));
 
           return (
             <Link

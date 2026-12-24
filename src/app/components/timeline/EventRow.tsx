@@ -1,28 +1,11 @@
-"use client";
-
 import type { TimelineEventDto } from "@/lib/tree/timeline-events";
-import EventCard from "./EventCard";
+import { formatDate } from "@/lib/tree/profile-utils";
+import { CATEGORY_LABEL } from "./EventCard";
 import TimelineAvatar from "./TimelineAvatar";
+import s from "./Editorial.module.css";
 
-/** "1938": the century small and low, the year large and raised. */
-function YearNumeral({ year }: { year: string }) {
-  const digits = year.padStart(4, "0");
-  return (
-    <span aria-hidden="true" className="futura-light flex items-start leading-none text-soft-ivory" style={{ fontSize: "clamp(64px, 11vw, 160px)" }}>
-      <span className="translate-y-[0.3em] text-[0.82em]">{digits.slice(0, 2)}</span>
-      <span>{digits.slice(2)}</span>
-    </span>
-  );
-}
-
-/**
- * One event in the list. The year is drawn once, on the first event of its
- * year. Events that are not the active one are dimmed. Clicking opens the card.
- */
 export default function EventRow({
   event,
-  year,
-  showYear,
   active,
   expanded,
   onToggle,
@@ -30,52 +13,107 @@ export default function EventRow({
   onEdit,
 }: {
   event: TimelineEventDto;
-  year: string;
-  showYear: boolean;
   active: boolean;
   expanded: boolean;
   onToggle: () => void;
   registerRef: (id: string, el: HTMLElement | null) => void;
-  /** Present only for people who may edit: opens the edit / correct dialog. */
   onEdit?: () => void;
 }) {
-  const cardId = `event-card-${event.id}`;
-  const shown = event.participants.slice(0, 3);
-
+  const place = [event.location, event.destination].filter(Boolean).join(" → ");
+  const date = formatDate(event.eventDate, event.datePrecision);
+  const details =
+    event.media.length > 0 ||
+    event.participants.length > 0 ||
+    !!event.description;
   return (
     <article
       ref={(el) => registerRef(event.id, el)}
       data-event-id={event.id}
       data-active={active}
-      className={`transition-opacity duration-500 ${showYear ? "border-t border-white/10" : ""} ${active ? "opacity-100" : "opacity-40"}`}
+      className={s.row}
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-controls={expanded ? cardId : undefined}
-        onClick={onToggle}
-        className={`flex w-full flex-col gap-3 rounded-2xl text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#d98aa8] sm:grid sm:grid-cols-[minmax(150px,32%)_minmax(0,1fr)_auto] sm:items-center sm:gap-x-8 ${
-          showYear ? "pb-8 pt-10" : "py-6"
-        }`}
-      >
-        <span className={showYear ? "" : "max-sm:hidden"}>{showYear && <YearNumeral year={year} />}</span>
-        <span className="futura-medium break-words text-[clamp(20px,2.2vw,26px)] leading-snug text-soft-ivory">
-          <span className="sr-only">{year}: </span>
-          {event.title}
-        </span>
-        <span className="flex -space-x-2 sm:justify-end" aria-hidden="true">
-          {shown.map((p) => (
-            <TimelineAvatar key={p.id} name={p.name} url={p.avatarUrl} deceased={p.deceased} size={36} className="ring-2 ring-[#2a0a18]" />
-          ))}
-          {event.participants.length > shown.length && (
-            <span className="futura-medium inline-grid size-9 place-items-center rounded-full bg-[#5a1b3a] text-[11px] text-soft-ivory ring-2 ring-[#2a0a18]">
-              +{event.participants.length - shown.length}
-            </span>
+      <div className={s.summary}>
+        <div className="min-w-0">
+          <p className={s.eyebrow}>
+            {[CATEGORY_LABEL[event.category], place]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <h2 className="futura-medium mt-1 text-[clamp(21px,2vw,30px)] leading-tight">
+            {event.title}
+          </h2>
+          {event.description && (
+            <p
+              className={`futura-light mt-2 whitespace-pre-line text-lg leading-snug ${expanded ? "" : "line-clamp-2"}`}
+            >
+              {event.description}
+            </p>
           )}
-        </span>
-      </button>
-
-      {expanded && <EventCard id={cardId} event={event} onEdit={onEdit} />}
+          {date && (
+            <time
+              dateTime={event.eventDate}
+              className="mt-3 block text-sm text-white/75"
+            >
+              {date}
+            </time>
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+            {onEdit && (
+              <button
+                type="button"
+                onClick={onEdit}
+                className="rounded-full border border-white/25 bg-white/5 px-5 py-2 hover:bg-white/15"
+              >
+                {event.isDerived ? "Correct date" : "Edit Memory"}
+              </button>
+            )}
+            {details && (
+              <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={onToggle}
+                className="py-2 text-white/80 hover:underline"
+              >
+                {expanded ? "Show less" : "View details"}
+              </button>
+            )}
+          </div>
+        </div>
+        <div className={s.faces} aria-hidden="true">
+          {event.participants.slice(0, 3).map((p) => (
+            <TimelineAvatar
+              key={p.id}
+              name={p.name}
+              url={p.avatarUrl}
+              deceased={p.deceased}
+              size={40}
+              className="ring-2 ring-[#260d18]"
+            />
+          ))}
+          {event.participants.length > 3 && (
+            <span>+{event.participants.length - 3}</span>
+          )}
+        </div>
+      </div>
+      {expanded && (
+        <div className="mt-4">
+          <p>{event.participants.map((p) => p.name).join(", ")}</p>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {event.media.map((photo) => (
+              <figure key={photo.id}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  alt={photo.caption || event.title}
+                  loading="lazy"
+                  src={photo.fileUrl}
+                  className="w-full rounded-xl"
+                />
+                {photo.caption && <figcaption>{photo.caption}</figcaption>}
+              </figure>
+            ))}
+          </div>
+        </div>
+      )}
     </article>
   );
 }

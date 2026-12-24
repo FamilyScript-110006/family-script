@@ -47,6 +47,21 @@ async function call<T = unknown>(method: string, url: string, fallback: string, 
 
 const blankToNull = (s: string) => s.trim() || null;
 
+/** Leave participants, media and migration details untouched during a memory edit. */
+export async function updateMemory(
+  treeId: string,
+  event: TimelineEventDto,
+  fields: Pick<CustomEventInput, "title" | "description" | "category" | "eventDate" | "datePrecision">,
+) {
+  const anchor = event.participants[0];
+  if (!anchor) throw new Error("This memory has no remaining participants.");
+  await call("PATCH", `${nodeBase(treeId, anchor.id)}/timeline/${enc(event.id)}`, "Couldn't save this memory.", {
+    ...fields,
+    title: fields.title.trim(),
+    description: blankToNull(fields.description),
+  });
+}
+
 /**
  * Creates a custom event, or updates one. Returns the event id and the
  * participant to use as the anchor for the photo upload that follows.

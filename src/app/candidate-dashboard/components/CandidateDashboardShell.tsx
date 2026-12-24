@@ -1,6 +1,7 @@
 "use client";
 
 import CandidateSidebar from "./CandidateSidebar";
+import styles from "./MobileNavigation.module.css";
 import CandidateTopNavbar from "./CandidateTopNavbar";
 import { useCandidateNavigation } from "./CandidateNavigationProvider";
 
@@ -20,7 +21,7 @@ export default function CandidateDashboardShell({
       <CandidateSidebar />
       <CandidateTopNavbar name={name} image={image} />
       <div
-        className={`min-h-screen pt-[64px] transition-[padding-left] duration-300 max-sm:pl-[72px] ${
+        className={`${styles.dashboard} min-h-screen pt-[64px] transition-[padding-left] duration-300 max-sm:pl-[72px] ${
           collapsed ? "pl-[72px]" : "pl-[248px] max-lg:pl-[72px]"
         }`}
       >

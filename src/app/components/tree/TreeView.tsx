@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import AutoHideTopBar from "./AutoHideTopBar";
+import { MobileTreeNotice, useMobileTree } from "./MobileTree";
 import AddPersonModal from "./AddPersonModal";
 import { mergeBranches, type NameMatchCandidate, type TreeLink } from "@/lib/tree/merge";
 import { disconnectTree } from "@/app/tree/connections";
@@ -100,13 +101,14 @@ async function saveTreeOffsets(treeId: string, offsets: Record<string, number>) 
   if (!response.ok) throw new Error(json?.message ?? "Could not save your tree layout.");
 }
 
-async function loadTreeOffsets(treeId: string, userId: string) {
+async function loadTreeOffsets(treeId: string, userId: string, readOnly: boolean) {
   const legacyOffsets = readLegacyOffsets(treeId, userId);
 
   try {
     const preference = await getJson<{ offsets: Record<string, number>; exists: boolean }>(
       `/api/trees/${encodeURIComponent(treeId)}/layout`,
     );
+    if (readOnly) return { offsets: preference.exists ? preference.offsets : legacyOffsets ?? {}, error: "" };
     if (preference.exists || !legacyOffsets) {
       removeLegacyOffsets(treeId, userId);
       return { offsets: preference.offsets, error: "" };
@@ -128,21 +130,24 @@ async function loadTreeOffsets(treeId: string, userId: string) {
 const glass =
   "rounded-full border border-white/10 bg-[#1b0b14]/80 backdrop-blur-md text-soft-ivory futura-medium";
 
-export default function TreeView({
-  treeId,
-  userId,
-  isTreeOwner,
-  addPersonOnMount = false,
-  links,
-  joined,
-}: {
+type TreeViewProps = {
   treeId: string;
   userId: string;
   isTreeOwner: boolean;
   addPersonOnMount?: boolean;
   links: TreeLink[];
   joined: {id:string;name:string}[];
-}) {
+};
+
+export default function TreeView(props: TreeViewProps) {
+  const mobile = useMobileTree();
+  if (mobile === null) return null;
+  return <TreeCanvas key={mobile ? "mobile" : "desktop"} {...props} readOnly={mobile} />;
+}
+
+function TreeCanvas({
+  treeId, userId, isTreeOwner, addPersonOnMount = false, links, joined, readOnly,
+}: TreeViewProps & {readOnly: boolean}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<TreeEngine | null>(null);
   const layoutSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -169,7 +174,7 @@ export default function TreeView({
   /** Profile layout only: full-screen detail view vs. side panel. Not related to tree generations. */
   const [profileExpanded, setProfileExpanded] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
-  const [addPersonOpen, setAddPersonOpen] = useState(addPersonOnMount);
+  const [addPersonOpen, setAddPersonOpen] = useState(addPersonOnMount && !readOnly);
   const [addPersonConnectedId, setAddPersonConnectedId] = useState<string | null>(null);
   const [unplacedOpen, setUnplacedOpen] = useState(false);
 
@@ -307,7 +312,7 @@ export default function TreeView({
       try {
         const [{ TreeEngine }, layout] = await Promise.all([
           import("@/lib/tree/engine"),
-          loadTreeOffsets(treeId, userId),
+          loadTreeOffsets(treeId, userId, readOnly),
         ]);
         if (cancelled) return;
         setLayoutError(layout.error);
@@ -317,12 +322,13 @@ export default function TreeView({
           model,
           {
             onSelect: handleSelect,
-            onAddPerson: (connectedId) => {
+            readOnly,
+            onAddPerson: readOnly ? undefined : (connectedId) => {
               setAddPersonConnectedId(connectedId);
               setAddPersonOpen(true);
             },
-            onHover: (id, x, y) => setHovered(id ? { id, x, y } : null),
-            onOffsetsChange: (offsets) => {
+            onHover: readOnly ? undefined : (id, x, y) => setHovered(id ? { id, x, y } : null),
+            onOffsetsChange: readOnly ? undefined : (offsets) => {
               layoutSaveQueueRef.current = layoutSaveQueueRef.current.then(async () => {
                 try {
                   await saveTreeOffsets(treeId, offsets);
@@ -363,7 +369,7 @@ export default function TreeView({
       engineRef.current = null;
       engine?.destroy();
     };
-  }, [model, treeId, userId, handleSelect]);
+  }, [model, treeId, userId, handleSelect, readOnly]);
 
   useEffect(() => {
     if (model) engineRef.current?.setVisible(visibleIds(model, filter));
@@ -460,7 +466,7 @@ export default function TreeView({
                       {name}
                       {node.linkedUserId === userId && <span className="ml-2 text-[10px] uppercase tracking-wider text-[#e7c98f]">You</span>}
                     </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
+                    {!readOnly && <div className="mt-2 flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => openAddRelative(node.id)}
@@ -468,7 +474,7 @@ export default function TreeView({
                       >
                         Add a relative
                       </button>
-                    </div>
+                    </div>}
                   </div>
                 );
               })}
@@ -502,6 +508,7 @@ export default function TreeView({
         );
       })()}
 
+      {readOnly ? <MobileTreeNotice /> : <>
       <AutoHideTopBar keepOpen={createOpen}>
         <TreeTopBar
           treeId={treeId}
@@ -538,7 +545,8 @@ export default function TreeView({
         }}
       />
 
-      {nameMatchPrompt && (
+      </>}
+      {!readOnly && nameMatchPrompt && (
         <div className="fixed inset-0 z-[2300] grid place-items-center bg-black/65 p-4 backdrop-blur-sm">
           <section
             role="dialog"
@@ -610,8 +618,8 @@ export default function TreeView({
             const linked = links.some(link=>link.invitedTreeId===tree.id);
             return <div key={tree.id} className="mt-3 flex flex-wrap gap-4">
             <a className="underline" href={"/tree?treeId="+encodeURIComponent(tree.id)}>{tree.name}</a>
-            <a href={"/tree?connect=1&treeId="+encodeURIComponent(tree.id)}>{linked?"Change connection":"Connect tree"}</a>
-            {linked && <button onClick={async () => {
+            {!readOnly && <a href={"/tree?connect=1&treeId="+encodeURIComponent(tree.id)}>{linked?"Change connection":"Connect tree"}</a>}
+            {!readOnly && linked && <button onClick={async () => {
               try { await disconnectTree(tree.id); }
               catch { setError("Could not disconnect the tree."); }
             }}>Disconnect</button>}
@@ -622,6 +630,7 @@ export default function TreeView({
       {/* person profile */}
       {selected && model && (
         <ProfilePanel
+          readOnly={readOnly}
           treeId={profileTreeId}
           onPhotoChanged={() => {
             load().catch(() => {});
@@ -678,14 +687,14 @@ export default function TreeView({
           { label: "+", run: (engine:TreeEngine) => engine.zoomBy(1.2), narrow: true },
           { label: "Fit all", run: (engine:TreeEngine) => engine.fit() },
           { label: "Focus on me", run: (engine:TreeEngine) => engine.focusMe() },
-          { label: "Reset layout", run: (engine:TreeEngine) => engine.resetLayout() },
+          ...(readOnly ? [] : [{ label: "Reset layout", run: (engine:TreeEngine) => engine.resetLayout(), narrow: false }]),
         ].map((b, i) => (
           <button
             key={b.label}
             type="button"
             onClick={() => { if (engineRef.current) b.run(engineRef.current); }}
             className={`py-3.5 text-[14px] transition-colors hover:bg-white/10 ${
-              b.narrow ? "w-12 text-[18px]" : "px-5"
+              b.narrow ? "w-12 text-[18px] max-md:w-9" : "whitespace-nowrap px-5 max-md:px-2 max-md:text-xs"
             } ${i > 0 ? "border-l border-white/10" : ""}`}
           >
             {b.label}

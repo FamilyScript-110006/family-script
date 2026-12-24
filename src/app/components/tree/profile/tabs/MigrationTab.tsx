@@ -13,6 +13,7 @@ const field =
   "mt-1 block w-full min-w-0 rounded-lg border border-[#69213b] bg-[#32202a] px-3 py-2.5 text-base text-white outline-none focus:border-[#d67896]";
 
 export default function MigrationTab({
+  readOnly,
   treeId,
   node,
   person,
@@ -175,7 +176,7 @@ export default function MigrationTab({
             </p>
           )}
           {!family &&
-            data.viewer.canEdit &&
+            !readOnly && data.viewer.canEdit &&
             (!adding ? (
               <button
                 type="button"

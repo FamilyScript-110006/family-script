@@ -5,11 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { buildTreeModel, isPersonDeceased } from "@/lib/tree/layout";
 import {
-  SCOPES,
   castFrom,
   categoryCounts,
   filterByScope,
-  groupByYear,
   matchesCategory,
   type CategoryFilter as CategoryId,
   type TimelineScope,
@@ -22,7 +20,8 @@ import EventRow from "./EventRow";
 import TimelineEventDialog from "./TimelineEventDialog";
 import FilmstripView from "./FilmstripView";
 import { CategoryFilter, ScopeFilter, ViewSwitcher, type TimelineViewId } from "./TimelineFilters";
-import TimelineHeader from "./TimelineHeader";
+import RollingYear from "./RollingYear";
+import styles from "./Editorial.module.css";
 
 class LoadError extends Error {
   constructor(message: string, readonly status: number) {
@@ -30,8 +29,8 @@ class LoadError extends Error {
   }
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { credentials: "same-origin" });
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, { credentials: "same-origin", signal });
   const json = await res.json().catch(() => null);
   if (!res.ok) throw new LoadError(json?.message ?? "Could not load the timeline.", res.status);
   return (json?.data ?? json) as T;
@@ -65,15 +64,16 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
     else rows.current.delete(id);
   }, []);
 
-  const load = useCallback(async () => {
-    setError("");
-    setUnsupported(false);
+  const load = useCallback(async (signal?: AbortSignal) => {
     try {
       const [timeline, nodes, rels] = await Promise.all([
-        getJson<TimelineResponse>(`/api/trees/${treeId}/timeline`),
-        getJson<ApiNode[]>(`/api/trees/${treeId}/nodes`),
-        getJson<ApiRelationship[]>(`/api/trees/${treeId}/relationships`),
+        getJson<TimelineResponse>(`/api/trees/${treeId}/timeline`, signal),
+        getJson<ApiNode[]>(`/api/trees/${treeId}/nodes`, signal),
+        getJson<ApiRelationship[]>(`/api/trees/${treeId}/relationships`, signal),
       ]);
+      if (signal?.aborted) return;
+      setError("");
+      setUnsupported(false);
       const deceased = new Set(nodes.filter(isPersonDeceased).map(node => node.id));
       const events = sortTimelineEvents(timeline.events).map(event => ({
         ...event,
@@ -81,6 +81,7 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
       }));
       setData({ events, nodes, rels, canEdit: Boolean(timeline.viewer?.canEdit) });
     } catch (e) {
+      if (signal?.aborted) return;
       keepPlace.current = false;
       if (e instanceof LoadError && e.status === 400) setUnsupported(true);
       else setError(e instanceof Error ? e.message : "Could not load the timeline.");
@@ -88,7 +89,11 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
   }, [treeId]);
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void load(controller.signal);
+    });
+    return () => controller.abort();
   }, [load]);
 
   const model = useMemo(() => (data ? buildTreeModel(data.nodes, data.rels, userId) : null), [data, userId]);
@@ -99,7 +104,6 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
   const scoped = useMemo(() => (data ? filterByScope(data.events, model, scope) : []), [data, model, scope]);
   const counts = useMemo(() => categoryCounts(scoped), [scoped]);
   const visible = useMemo(() => scoped.filter((e) => matchesCategory(e, category)), [scoped, category]);
-  const groups = useMemo(() => groupByYear(visible), [visible]);
   const cast = useMemo(() => castFrom(visible), [visible]);
 
   const activeEvent = visible.find((e) => e.id === activeId) ?? visible[0] ?? null;
@@ -119,63 +123,38 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
     scroller.current?.scrollTo({ top: 0 });
   }, [visible]);
 
-  // Coming back to Editorial: bring the (shared) active event to the middle before the observer starts.
+  // Return from Filmstrip with its selected memory aligned to the year.
   useEffect(() => {
     const root = scroller.current;
-    const el = activeEvent ? rows.current.get(activeEvent.id) : null;
-    if (view !== "editorial" || !root || !el) return;
-    const box = root.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    root.scrollTop += r.top - box.top - box.height / 2 + r.height / 2;
+    const el = activeEvent && rows.current.get(activeEvent.id);
+    if (view === "editorial" && root && el) {
+      root.scrollTop += el.getBoundingClientRect().top - root.getBoundingClientRect().top - 24;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view]);
 
-  // The active event is the one crossing a thin band in the middle of the scroll area (Editorial only).
-  // The list ends with plenty of space (pb-[45vh]) so the last events can scroll up into that band.
   useEffect(() => {
     const root = scroller.current;
-    if (view !== "editorial" || !root || visible.length === 0 || typeof IntersectionObserver === "undefined") return;
-    const crossing = new Set<string>();
-    const pick = () => {
-      let current = visible.find((e) => crossing.has(e.id)); // earliest, if two meet in the band
-      if (!current) {
-        // The band fell in a gap (or the list was jumped through): use the last event above its middle.
-        const box = root.getBoundingClientRect();
-        const middle = box.top + box.height / 2;
-        for (const e of visible) {
-          const el = rows.current.get(e.id);
-          if (el && el.getBoundingClientRect().top <= middle) current = e;
-        }
+    if (!root || view !== "editorial" || !visible.length) return;
+    const syncYear = () => {
+      const anchor = root.getBoundingClientRect().top + Math.min(144, root.clientHeight / 2);
+      // Rows are chronological. Find the last row starting above the pinned digits.
+      let low = 0, high = visible.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        const row = rows.current.get(visible[mid].id);
+        if (row && row.getBoundingClientRect().top <= anchor) low = mid + 1;
+        else high = mid;
       }
-      if (current) setActiveId(current.id);
+      setActiveId(visible[Math.max(0, low - 1)].id);
     };
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset.eventId;
-          if (!id) continue;
-          if (entry.isIntersecting) crossing.add(id);
-          else crossing.delete(id);
-        }
-        pick();
-      },
-      { root, rootMargin: "-45% 0px -45% 0px", threshold: 0 },
-    );
-    // Observer callbacks only fire when a row enters or leaves the band, which a jump to the end of the list can skip.
-    let frame = 0;
-    const onScroll = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        pick();
-      });
-    };
-    root.addEventListener("scroll", onScroll, { passive: true });
-    rows.current.forEach((el) => observer.observe(el));
+    const resize = new ResizeObserver(syncYear);
+    resize.observe(root);
+    rows.current.forEach(row => resize.observe(row));
+    root.addEventListener("scroll", syncYear, { passive: true });
     return () => {
-      observer.disconnect();
-      root.removeEventListener("scroll", onScroll);
-      if (frame) cancelAnimationFrame(frame);
+      resize.disconnect();
+      root.removeEventListener("scroll", syncYear);
     };
   }, [visible, view]);
 
@@ -191,7 +170,6 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  const scopeLabel = SCOPES.find((s) => s.id === scope)?.label ?? "Everyone";
   const loading = !data && !error && !unsupported;
   const reset = () => {
     setScope("everyone");
@@ -201,25 +179,23 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
   return (
     <section
       aria-label="Family timeline"
-      className="flex h-full min-h-0 flex-col bg-[radial-gradient(ellipse_at_68%_22%,#3e1125_0%,#2a0a18_52%,#1c0810_100%)] text-soft-ivory"
+      className="flex h-full min-h-0 flex-col bg-[radial-gradient(ellipse_at_75%_100%,#420f25,#210a16_55%,#14070e)] text-soft-ivory"
     >
       {data && (
         <div className="shrink-0 border-b border-white/10 bg-black/20 backdrop-blur-sm">
-          <CastStrip cast={cast} activeIds={activeIds} />
-          <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 max-sm:gap-2 max-sm:px-3 max-sm:py-2">
-            <ScopeFilter value={scope} onChange={setScope} hasLinkedNode={hasLinkedNode} />
-            <div className="flex min-w-0 max-w-full items-center gap-3 max-sm:w-full">
-              {canEdit && <AddEventButton onClick={() => setDialog({ event: null })} />}
-              <ViewSwitcher value={view} onChange={setView} />
-            </div>
-          </div>
-          <div className="px-6 pb-3 max-sm:px-3 max-sm:pb-2">
+          {view === "filmstrip" && <CastStrip cast={cast} activeIds={activeIds} />}
+          <div className={styles.toolbar}>
+            <ViewSwitcher value={view} onChange={setView} />
             <CategoryFilter value={category} counts={counts} onChange={setCategory} />
+            <div className="flex items-center gap-2">
+              <ScopeFilter value={scope} onChange={setScope} hasLinkedNode={hasLinkedNode} />
+              {canEdit && <AddEventButton onClick={() => setDialog({ event: null })} />}
+            </div>
           </div>
         </div>
       )}
 
-      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain" style={{containerType:view==="editorial"?"size":"normal"}}>
         {loading && <TimelineSkeleton />}
 
         {unsupported && (
@@ -236,7 +212,7 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
             <p className="futura-light mt-2 text-[14px] text-soft-ivory/65">{error}</p>
             <button
               type="button"
-              onClick={() => void load()}
+              onClick={() => { setError(""); void load(); }}
               className="futura-medium mt-5 rounded-full border border-white/25 px-5 py-2 text-[13px] hover:bg-white/10"
             >
               Try again
@@ -246,7 +222,7 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
 
         {data && (
           <>
-            {view === "editorial" && <TimelineHeader events={visible} scopeLabel={scopeLabel} />}
+
             {data.events.length === 0 ? (
               <EmptyState
                 title="No moments on the timeline yet"
@@ -277,31 +253,19 @@ export default function TimelineView({ treeId, userId }: { treeId: string; userI
                 onEdit={canEdit ? (event) => setDialog({ event }) : undefined}
               />
             ) : (
-              <div className="px-6 pb-[45vh] max-sm:px-4 md:px-12">
-                {groups.map((group) =>
-                  group.events.map((event, i) => (
-                    <EventRow
-                      key={event.id}
-                      event={event}
-                      year={group.year}
-                      showYear={i === 0}
+              <div className={styles.editorial}>
+                <RollingYear date={activeEvent?.eventDate} />
+                <div className={styles.memories}>
+                  {visible.map(event => (
+                    <EventRow key={event.id} event={event}
                       active={event.id === activeEvent?.id}
                       expanded={expandedId === event.id}
-                      onToggle={() => setExpandedId((cur) => (cur === event.id ? null : event.id))}
+                      onToggle={() => setExpandedId(cur => cur === event.id ? null : event.id)}
                       registerRef={registerRef}
-                      onEdit={canEdit ? () => setDialog({ event }) : undefined}
+                      onEdit={canEdit ? () => setDialog({event}) : undefined}
                     />
-                  )),
-                )}
-                {canEdit && (
-                  <button
-                    type="button"
-                    onClick={() => setDialog({ event: null })}
-                    className="futura-medium mt-10 flex min-h-32 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-white/20 text-[15px] text-soft-ivory/85 transition-colors hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d98aa8]"
-                  >
-                    <span aria-hidden="true" className="text-[20px] leading-none">+</span> Something missing? Add an event.
-                  </button>
-                )}
+                  ))}
+                </div>
               </div>
             )}
           </>
@@ -338,7 +302,7 @@ function AddEventButton({ onClick }: { onClick: () => void }) {
       onClick={onClick}
       className="futura-medium rounded-full border border-white/25 px-4 py-1.5 text-[13px] text-soft-ivory transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d98aa8]"
     >
-      + Add event
+      + Event
     </button>
   );
 }

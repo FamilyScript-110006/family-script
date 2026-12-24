@@ -1,0 +1,101 @@
+@media (max-width: 767px),
+  (pointer: coarse) and (max-height: 540px) and (max-width: 1024px) {
+  .desktop {
+    display: none;
+  }
+  .header {
+    left: 0;
+    height: 56px;
+    transition: none;
+  }
+  .bar {
+    gap: 0;
+    padding: 0 6px;
+  }
+  .dashboard {
+    padding: 56px 0 0;
+    transition: none;
+  }
+  .canvas {
+    margin: 56px 0 0;
+    height: calc(100dvh - 56px);
+    transition: none;
+  }
+}
+.slider {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  color: #684553;
+}
+.slider a {
+  flex: none;
+  padding: 12px;
+  font-size: 14px;
+  scroll-snap-align: center;
+  border-bottom: 2px solid transparent;
+}
+.slider a[aria-current] {
+  color: #690f33;
+  border-color: currentColor;
+}
+.drawer {
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(85vw, 340px);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: max(22px, env(safe-area-inset-top)) 18px
+    max(22px, env(safe-area-inset-bottom));
+  background: linear-gradient(155deg, #53162d, #220a16);
+  color: #fff7ee;
+  box-shadow: 12px 0 45px #14040c55;
+}
+.drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.drawer::backdrop {
+  background: #10030cb0;
+  backdrop-filter: blur(4px);
+}
+.drawer a {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 15px;
+  border-radius: 12px;
+}
+.drawer a:is([aria-current], :hover) {
+  background: #ffffff17;
+  color: #ffe0af;
+}
+:global(body):has(.drawer[open]) {
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .drawer {
+    transition:
+      transform 0.28s ease,
+      display 0.28s allow-discrete,
+      overlay 0.28s allow-discrete;
+    transform: translateX(-100%);
+  }
+  .drawer[open] {
+    transform: translateX(0);
+  }
+  @starting-style {
+    .drawer[open] {
+      transform: translateX(-100%);
+    }
+  }
+}

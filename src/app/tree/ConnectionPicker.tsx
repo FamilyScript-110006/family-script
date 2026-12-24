@@ -1,5 +1,6 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useMobileTree } from "../components/tree/MobileTree";
 import { useRouter } from "next/navigation";
 import { FiGitMerge, FiX } from "react-icons/fi";
 import { connectTrees } from "./connections";
@@ -40,6 +41,10 @@ export default function ConnectionPicker({
   userId: string;
 }) {
   const router = useRouter();
+  const mobile = useMobileTree();
+  useEffect(() => {
+    if (mobile) router.replace("/tree?treeId=" + encodeURIComponent(invited.id));
+  }, [mobile, invited.id, router]);
   const [tree, setTree] = useState(owned[0]);
   const [localId, setLocal] = useState("");
   const [remoteId, setRemote] = useState("");
@@ -51,6 +56,7 @@ export default function ConnectionPicker({
   const open = (id: string) =>
     router.replace("/tree?treeId=" + encodeURIComponent(id));
   const available = tree && invited.nodes.length > 0;
+  if (mobile !== false) return null;
   function options(t: Tree) {
     return (
       <>

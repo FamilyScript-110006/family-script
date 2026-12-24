@@ -2,7 +2,7 @@ import { formatDate } from "@/lib/tree/profile-utils";
 import type { TimelineCategory, TimelineEventDto } from "@/lib/tree/timeline-events";
 import TimelineAvatar from "./TimelineAvatar";
 
-const CATEGORY_LABEL: Record<TimelineCategory, string> = {
+export const CATEGORY_LABEL: Record<TimelineCategory, string> = {
   BIRTH: "Births",
   MARRIAGE: "Marriages",
   MIGRATION: "Migrations",
