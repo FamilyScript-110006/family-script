@@ -59,7 +59,7 @@ model User {
   timezone  String?
 
   // Case-insensitive uniqueness is additionally enforced by a functional index migration.
-  username String?    @unique
+    username String?    @unique
   role     UserRole   @default(USER)
   status   UserStatus @default(ACTIVE)
 
@@ -91,7 +91,7 @@ model User {
   invitationsReceived   Invitation[]              @relation("InvitationReceiver")
 
   // ===== STORY DOMAIN =====
-  stories Story[]
+  stories        Story[]
   timelineEvents TimelineEvent[] @relation("TimelineEventCreator")
 
   // ===== COMMUNICATION DOMAIN =====
@@ -105,7 +105,7 @@ model User {
   auditLogs     AuditLog[]
   errorLogs     ErrorLog[]
 
-// =====================================================
+  // =====================================================
   // REPORTS
   // =====================================================
 
@@ -119,9 +119,8 @@ model User {
   @@index([status])
   @@index([role])
   @@index([deletedAt])
-  @@map("users")  
+  @@map("users")
 }
-
 
 // =====================================================
 // ACCOUNT
@@ -297,6 +296,28 @@ enum InvitationStatus {
   REVOKED
 }
 
+enum InvitationKind {
+  TREE_MEMBER
+  NODE_LINK
+}
+
+enum SharedTreeAccessLevel {
+  VIEWER_FULL
+  VIEWER_LIMITED
+  EDITOR
+}
+
+enum SharedTreeAudience {
+  REQUESTER
+  SELECTED
+  CURRENT_MEMBERS
+}
+
+enum SharedNodeMatchDecision {
+  MERGED
+  KEPT_SEPARATE
+}
+
 // =====================================================
 // TREE
 // Root entity for Family, Organization, and Tribe trees
@@ -333,10 +354,11 @@ model Tree {
   // Relations
   members           TreeMember[]
   layoutPreferences TreeLayoutPreference[]
+  sharedInvitations Invitation[]           @relation("SharedSourceTree")
   nodes             TreeNode[]
   relationships     Relationship[]
   stories           Story[]
-  timelineEvents TimelineEvent[]
+  timelineEvents    TimelineEvent[]
   conversations     Conversation[]
   meetings          Meeting[]
   invitations       Invitation[]
@@ -456,7 +478,7 @@ model TreeNode {
   occupation String? @db.VarChar(255)
   bloodGroup String? @db.VarChar(10)
 
-  metadata  Json?
+  metadata Json?
 
   // Graph edges
   outgoingRelationships Relationship[] @relation("SourceRelationship")
@@ -467,11 +489,16 @@ model TreeNode {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  stories Story[]
-  timelineSourceEvents TimelineEvent[] @relation("TimelineEventNodeSource")
+  stories              Story[]
+  timelineSourceEvents TimelineEvent[]            @relation("TimelineEventNodeSource")
   timelineParticipants TimelineEventParticipant[]
+  nodeLinkAnchors      Invitation[]               @relation("NodeLinkAnchor")
+  nodeLinkSources      Invitation[]               @relation("NodeLinkSource")
+  nodeLinkCreated      Invitation[]               @relation("NodeLinkCreated")
+  sharedMatchesFrom    SharedNodeMatch[]          @relation("SharedNodeMatchSource")
+  sharedMatchesTo      SharedNodeMatch[]          @relation("SharedNodeMatchTarget")
 
-  familyProfile FamilyProfile?
+  familyProfile       FamilyProfile?
   organizationProfile OrganizationProfile?
   tribeProfile         TribeProfile?
   profileSuggestions   ProfileSuggestion[]
@@ -521,7 +548,7 @@ model Relationship {
   endDate   DateTime?
 
   notes String? @db.Text
-  label   String?  @db.VarChar(100)
+  label String? @db.VarChar(100)
 
   createdById String
   createdBy   User   @relation("RelationshipCreator", fields: [createdById], references: [id])
@@ -584,7 +611,7 @@ model Story {
 
   node TreeNode? @relation(fields: [nodeId], references: [id], onDelete: SetNull)
 
-  media StoryMedia[]
+  media          StoryMedia[]
   timelineEvents TimelineEvent[]
 
   @@index([treeId])
@@ -761,6 +788,27 @@ model Invitation {
 
   role   TreeMemberRole   @default(VIEWER)
   status InvitationStatus @default(PENDING)
+  kind   InvitationKind   @default(TREE_MEMBER)
+
+  connectedNodeId     String?
+  connectedNode       TreeNode? @relation("NodeLinkAnchor", fields: [connectedNodeId], references: [id], onDelete: Cascade)
+  connectionRelation  String?
+  connectionSubOption String?
+
+  sourceTreeId String?
+  sourceTree   Tree?     @relation("SharedSourceTree", fields: [sourceTreeId], references: [id], onDelete: Cascade)
+  sourceNodeId String?
+  sourceNode   TreeNode? @relation("NodeLinkSource", fields: [sourceNodeId], references: [id], onDelete: SetNull)
+  linkedNodeId String?
+  linkedNode   TreeNode? @relation("NodeLinkCreated", fields: [linkedNodeId], references: [id], onDelete: Cascade)
+
+  sharedAccessLevel   SharedTreeAccessLevel?
+  maxGenerationDepth  Int?
+  sharedAudience      SharedTreeAudience?
+  sharedRecipients    InvitationRecipient[]
+  sharedNodeMatches   SharedNodeMatch[]
+  revokedAt           DateTime?
+  hostAccessRevokedAt DateTime?
 
   token     String   @unique
   expiresAt DateTime
@@ -772,7 +820,48 @@ model Invitation {
   @@index([invitedById])
   @@index([invitedUserId])
   @@index([status])
+  @@index([connectedNodeId])
+  @@index([sourceTreeId])
+  @@index([linkedNodeId])
   @@map("invitations")
+}
+
+model InvitationRecipient {
+  invitationId String
+  invitation   Invitation @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation("InvitationRecipientUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([invitationId, userId])
+  @@index([userId])
+  @@map("invitation_recipients")
+}
+
+model SharedNodeMatch {
+  id String @id @default(cuid())
+
+  invitationId String
+  invitation   Invitation @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+
+  sourceNodeId String
+  sourceNode   TreeNode @relation("SharedNodeMatchSource", fields: [sourceNodeId], references: [id], onDelete: Cascade)
+
+  targetNodeId String?
+  targetNode   TreeNode? @relation("SharedNodeMatchTarget", fields: [targetNodeId], references: [id], onDelete: Cascade)
+
+  decision SharedNodeMatchDecision
+
+  reviewedById String
+  reviewedBy   User   @relation("SharedNodeMatchReviewer", fields: [reviewedById], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([invitationId, sourceNodeId])
+  @@index([targetNodeId])
+  @@map("shared_node_matches")
 }
 
 // =====================================================
@@ -1057,11 +1146,13 @@ enum TimelineEventCategory {
   MILESTONE
   OTHER
 }
+
 enum TimelineDatePrecision {
   YEAR
   MONTH
   DAY
 }
+
 enum TimelineEventSource {
   CUSTOM
   BIRTH
@@ -1071,30 +1162,31 @@ enum TimelineEventSource {
 }
 
 model TimelineEvent {
-  id String @id @default(cuid())
-  treeId String
-  category TimelineEventCategory @default(OTHER)
-  title String @db.VarChar(255)
-  description String? @db.Text
-  eventDate DateTime?
-  datePrecision TimelineDatePrecision @default(DAY)
-  location String? @db.VarChar(255)
-  destination String? @db.VarChar(255)
-  source TimelineEventSource @default(CUSTOM)
-  sourceNodeId String?
+  id                   String                     @id @default(cuid())
+  treeId               String
+  category             TimelineEventCategory      @default(OTHER)
+  title                String                     @db.VarChar(255)
+  description          String?                    @db.Text
+  eventDate            DateTime?
+  datePrecision        TimelineDatePrecision      @default(DAY)
+  location             String?                    @db.VarChar(255)
+  destination          String?                    @db.VarChar(255)
+  source               TimelineEventSource        @default(CUSTOM)
+  sourceNodeId         String?
   sourceRelationshipId String?
-  storyId String?
-  createdById String
-  deletedAt DateTime?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  tree Tree @relation(fields: [treeId], references: [id], onDelete: Cascade)
-  sourceNode TreeNode? @relation("TimelineEventNodeSource", fields: [sourceNodeId], references: [id], onDelete: Cascade)
-  sourceRelationship Relationship? @relation("TimelineEventRelationshipSource", fields: [sourceRelationshipId], references: [id], onDelete: Cascade)
-  story Story? @relation(fields: [storyId], references: [id], onDelete: SetNull)
-  createdBy User @relation("TimelineEventCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  participants TimelineEventParticipant[]
-  media TimelineEventMedia[]
+  storyId              String?
+  createdById          String
+  deletedAt            DateTime?
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
+  tree                 Tree                       @relation(fields: [treeId], references: [id], onDelete: Cascade)
+  sourceNode           TreeNode?                  @relation("TimelineEventNodeSource", fields: [sourceNodeId], references: [id], onDelete: Cascade)
+  sourceRelationship   Relationship?              @relation("TimelineEventRelationshipSource", fields: [sourceRelationshipId], references: [id], onDelete: Cascade)
+  story                Story?                     @relation(fields: [storyId], references: [id], onDelete: SetNull)
+  createdBy            User                       @relation("TimelineEventCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  participants         TimelineEventParticipant[]
+  media                TimelineEventMedia[]
+
   @@unique([sourceNodeId, source])
   @@unique([sourceRelationshipId, source])
   @@index([treeId, eventDate])
@@ -1103,35 +1195,37 @@ model TimelineEvent {
 }
 
 model TimelineEventParticipant {
-  id String @id @default(cuid())
+  id      String        @id @default(cuid())
   eventId String
-  nodeId String
-  event TimelineEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  node TreeNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+  nodeId  String
+  event   TimelineEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  node    TreeNode      @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
   @@unique([eventId, nodeId])
   @@index([nodeId])
   @@map("timeline_event_participants")
 }
 
 model TimelineEventMedia {
-  id String @id @default(cuid())
-  eventId String
-  fileId String? @db.VarChar(255)
-  fileUrl String @db.Text
-  mimeType String? @db.VarChar(100)
-  fileSize Int?
-  width Int?
-  height Int?
-  caption String? @db.VarChar(500)
-  sortOrder Int @default(0)
-  createdAt DateTime @default(now())
-  event TimelineEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  id        String        @id @default(cuid())
+  eventId   String
+  fileId    String?       @db.VarChar(255)
+  fileUrl   String        @db.Text
+  mimeType  String?       @db.VarChar(100)
+  fileSize  Int?
+  width     Int?
+  height    Int?
+  caption   String?       @db.VarChar(500)
+  sortOrder Int           @default(0)
+  createdAt DateTime      @default(now())
+  event     TimelineEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
   @@index([eventId, sortOrder])
   @@map("timeline_event_media")
 }
 
 model FamilyProfile {
-  id     String   @id @default(cuid())
+  id String @id @default(cuid())
 
   nodeId String   @unique
   node   TreeNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
@@ -1177,7 +1271,7 @@ model ProfileSuggestion {
 }
 
 model OrganizationProfile {
-  id     String   @id @default(cuid())
+  id String @id @default(cuid())
 
   nodeId String   @unique
   node   TreeNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
@@ -1194,7 +1288,7 @@ model OrganizationProfile {
 }
 
 model TribeProfile {
-  id     String   @id @default(cuid())
+  id String @id @default(cuid())
 
   nodeId String   @unique
   node   TreeNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)

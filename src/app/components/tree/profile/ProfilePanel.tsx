@@ -110,6 +110,7 @@ export default function ProfilePanel({
   onToggleExpanded,
 }: Props) {
   const uid = useId();
+  const readOnly = Boolean(node?.isSharedNode || node?.isSharedRoot);
   const panelRef = useRef<HTMLElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -371,7 +372,7 @@ export default function ProfilePanel({
   };
 
   const deletePerson = async () => {
-    if (!node || !window.confirm(`Delete ${person.name} from this family tree? This will remove this person from the visible tree.`)) return;
+    if (readOnly || !node || !window.confirm(`Delete ${person.name} from this family tree? This will remove this person from the visible tree.`)) return;
     setDeleting(true); setActionError(null);
     try {
       const response = await fetch(`/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(node.id)}`, { method: "DELETE", credentials: "same-origin" });
@@ -484,7 +485,7 @@ export default function ProfilePanel({
   };
 
   const saveOverviewField = async (field: OverviewField, value: string) => {
-    if (!node) throw new Error("This person cannot be edited right now.");
+    if (!node || readOnly) throw new Error("This person cannot be edited right now.");
 
     const isFamilyField =
       field === "currentLocation" || field === "marriageDate" || field === "nativePlace";
@@ -802,6 +803,21 @@ export default function ProfilePanel({
         }`}
       >
         <div className={expanded ? "max-w-[900px]" : ""}>
+          {readOnly && (
+            <p className="mb-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-soft-ivory/70">
+              {node?.isSharedRoot
+                ? "This linked profile is read-only. Its name is the snapshot captured when the link was approved."
+                : "This profile is shared read-only from another family tree."}
+              {node?.sourceTreeId && node.sharedAccessLevel !== "VIEWER_LIMITED" && (
+                <a
+                  href={`/tree?treeId=${encodeURIComponent(node.sourceTreeId)}`}
+                  className="ml-2 underline underline-offset-2"
+                >
+                  Open shared tree
+                </a>
+              )}
+            </p>
+          )}
           {actionError && <p role="alert" className="mb-4 rounded-lg border border-[#b4506f]/50 bg-[#5a1b3a]/25 px-3 py-2 text-sm text-[#f0a3b8]">{actionError}</p>}
           {actionNotice && <p role="status" className="mb-4 rounded-lg border border-emerald-300/20 bg-emerald-900/20 px-3 py-2 text-sm text-emerald-100">{actionNotice}</p>}
           {editing ? (

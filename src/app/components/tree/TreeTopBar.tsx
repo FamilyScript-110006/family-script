@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 
 import InviteButton from "./InviteButton";
 
@@ -13,6 +14,13 @@ type Props = {
   onStartConversation?: () => void;
   onUploadPhotos?: () => void;
   onScheduleCall?: () => void;
+};
+
+type AccessibleTree = {
+  id: string;
+  name: string;
+  type: string;
+  isOwned: boolean;
 };
 
 const icon = (d: ReactNode) => (
@@ -30,10 +38,43 @@ export default function TreeTopBar({
   onUploadPhotos,
   onScheduleCall,
 }: Props) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [trees, setTrees] = useState<AccessibleTree[]>([]);
+  const [treeError, setTreeError] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/trees/accessible", { credentials: "same-origin" })
+      .then(async (response) => {
+        const json = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(json?.message ?? "Could not load accessible trees.");
+        }
+        const data = json?.data;
+        if (!Array.isArray(data)) throw new Error("Accessible tree list is unavailable.");
+        return data as AccessibleTree[];
+      })
+      .then((data) => {
+        if (active) {
+          setTrees(data);
+          setTreeError("");
+        }
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setTreeError(
+            caught instanceof Error ? caught.message : "Could not load accessible trees.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const setMenu = (v: boolean, returnFocus = false) => {
     setOpen(v);

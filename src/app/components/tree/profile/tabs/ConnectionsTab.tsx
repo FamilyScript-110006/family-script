@@ -17,6 +17,7 @@ type Props = {
   canEdit: boolean;
   onChanged: () => void;
   supportsDerivedRelationships: boolean;
+  readOnly: boolean;
 };
 
 const TYPES = [

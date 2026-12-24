@@ -34,6 +34,7 @@ import {
 } from "./RelationshipChoice";
 import AddRelationshipForm from "./profile/tabs/AddRelationshipForm";
 import AddPersonDetails from "./AddPersonDetails";
+import NodeLinkInvitationPanel from "./NodeLinkInvitationPanel";
 import ShareTreeInvitationPanel from "./ShareTreeInvitationPanel";
 
 export type ConnectionChoice = {

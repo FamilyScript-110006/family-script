@@ -31,8 +31,20 @@ export async function POST(
     }
 
     const { token } = invitationTokenSchema.parse(await params);
+    const bodyText = await request.text();
+    let consent: unknown;
+    if (bodyText) {
+      try {
+        consent = JSON.parse(bodyText);
+      } catch {
+        return Response.json(
+          { success: false, message: "Invalid JSON request body." },
+          { status: 400 },
+        );
+      }
+    }
 
-    const member = await treeService.acceptInvitation(token, session.user.id);
+    const member = await treeService.acceptInvitation(token, session.user.id, consent);
 
     return successResponse(member, "Invitation accepted successfully.");
   } catch (error) {

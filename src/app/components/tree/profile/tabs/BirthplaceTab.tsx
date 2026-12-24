@@ -15,7 +15,7 @@ export default function BirthplaceTab({
 
   return (
     <div>
-      {node && (
+      {node && !readOnly && (
         <div className="mb-5 flex justify-end">
           {canEdit && <ProfileEditButton label="Edit birthplace" onClick={onEdit} disabled={!canEditProfile} />}
         </div>
